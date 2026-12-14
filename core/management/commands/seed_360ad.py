@@ -9,7 +9,7 @@ class Command(BaseCommand):
     help = "Load the initial 360 A.D materials, product prices, and itemized cost recipes."
 
     def handle(self, *args, **options):
-        def cost(name, category, unit, unit_cost, supplier="", notes=""):
+        def cost(name, category, unit, unit_cost, supplier="", notes="", is_cutter_plotter=False):
             item, _ = CostItem.objects.get_or_create(
                 name=name,
                 defaults={
@@ -19,6 +19,7 @@ class Command(BaseCommand):
                     "supplier": supplier,
                     "notes": notes,
                     "active": True,
+                    "is_cutter_plotter": is_cutter_plotter,
                 },
             )
             return item
@@ -42,7 +43,7 @@ class Command(BaseCommand):
             "electricity_area": cost("Electricity – Area Production", C.ELECTRICITY, U.SQFT, "0.1000"),
             "manpower_area": cost("Manpower – Area Production", C.MANPOWER, U.SQFT, "1.5000"),
             "printer": cost("Eco-Solvent Printer", C.MACHINE, U.SQFT, "1.0000"),
-            "cutter_area": cost("Cutter Plotter – Area", C.MACHINE, U.SQFT, "1.0000"),
+            "cutter_area": cost("Cutter Plotter – Area", C.MACHINE, U.SQFT, "1.0000", is_cutter_plotter=True),
             "eyelet": cost("Eyelet 10mm", C.FINISHING, U.PIECE, "0.5250"),
             "shirt": cost("Blank Shirt", C.MATERIAL, U.PIECE, "120.0000"),
             "shirt_setup": cost("Shirt Procurement / Setup", C.OTHER, U.JOB, "350.0000"),

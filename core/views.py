@@ -6,7 +6,7 @@ from io import BytesIO
 from django.contrib import messages
 from django.contrib.auth.decorators import user_passes_test
 from django.db import transaction
-from django.db.models import DecimalField, ExpressionWrapper, F, ProtectedError, Q, Sum
+from django.db.models import DecimalField, ExpressionWrapper, F, ProtectedError, Q, Sum, Exists, OuterRef
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -71,7 +71,7 @@ def dashboard(request):
         "product_count": Product.objects.filter(active=True).count(),
         "quotation_count": Quotation.objects.count(),
         "recent_quotations": Quotation.objects.select_related("client", "created_by")[:8],
-        "quick_products": Product.objects.filter(active=True).order_by("name"),
+        "quick_products": Product.objects.filter(active=True).annotate(has_cutter_plotter=Exists(ProductCostComponent.objects.filter(product_id=OuterRef("pk"), cost_item__is_cutter_plotter=True))).order_by("name"),
         "trend":reporting.monthly_project_trend(year,mode),
         "trend_years":years,
     }
@@ -110,6 +110,9 @@ def quick_calculator_preview(request):
         other_charges = _decimal_from_payload(payload, "other_charges")
         discount = _decimal_from_payload(payload, "discount")
         extra_cost = _decimal_from_payload(payload, "extra_cost")
+        include_cutter_plotter = payload.get("include_cutter_plotter", False)
+        if not isinstance(include_cutter_plotter, bool):
+            raise ValueError("Cutter plotter must be selected or unselected.")
         unit = payload.get("unit", QuotationItem.Unit.FEET)
         override_value = payload.get("selling_price_override")
         selling_override = None if override_value in (None, "") else _decimal_from_payload(
@@ -135,6 +138,7 @@ def quick_calculator_preview(request):
             discount=discount,
             selling_price_override=selling_override,
             extra_cost=extra_cost,
+            include_cutter_plotter=include_cutter_plotter,
         )
         return JsonResponse(
             {

@@ -91,8 +91,10 @@ class CostItemForm(StyledModelForm):
             "purchase_description",
             "notes",
             "active",
+            "is_cutter_plotter",
         ]
         widgets = {"notes": forms.Textarea(attrs={"rows": 2})}
+        labels = {"is_cutter_plotter": "Cutter plotter recipe cost (optional)"}
 
 
 class ProductForm(StyledModelForm):
@@ -162,6 +164,7 @@ class QuotationItemForm(StyledModelForm):
             "height",
             "unit",
             "quantity",
+            "include_cutter_plotter",
             "selling_rate",
             "selling_price_override",
             "other_charges",
@@ -173,6 +176,11 @@ class QuotationItemForm(StyledModelForm):
         super().__init__(*args, **kwargs)
         self.saved_product_id=self.instance.product_id if self.instance.pk else None
         self.saved_selling_rate=self.instance.selling_rate if self.instance.pk else None
+        self.saved_cutter_selection=self.instance.include_cutter_plotter if self.instance.pk else False
+        self.fields["include_cutter_plotter"].help_text = (
+            "Check only if cutter plotter work is needed. This adds its configured recipe cost; selling rates stay unchanged. "
+            "Separately added job-specific costs are unaffected."
+        )
         if self.instance.pk:
             self.fields["refresh_current_costs"]=forms.BooleanField(required=False,label="Refresh this line with today's material costs (optional)",
                 help_text="Normally leave unchecked to preserve the saved material rates. Check only if you intentionally want to reprice this line's costs; its selling rate stays as entered.")
@@ -197,6 +205,19 @@ class QuotationItemForm(StyledModelForm):
     def clean(self):
         cleaned = super().clean()
         product = cleaned.get("product")
+        # A form opened before this feature was deployed did not contain the box.
+        # Retain the saved selection on those legacy edit submissions.
+        if self.instance.pk and "plotter_choice_present" not in self.data and "include_cutter_plotter" not in self.data:
+            cleaned["include_cutter_plotter"] = self.saved_cutter_selection
+        if product and cleaned.get("include_cutter_plotter"):
+            has_recipe = product.cost_components.filter(cost_item__is_cutter_plotter=True).exists()
+            has_saved = (
+                self.instance.pk and self.saved_product_id == product.pk
+                and not cleaned.get("refresh_current_costs")
+                and self.instance.cost_breakdown.filter(is_cutter_plotter=True).exclude(basis__startswith="Job-specific:").exists()
+            )
+            if not has_recipe and not has_saved:
+                self.add_error("include_cutter_plotter", "This product has no configured cutter plotter cost. Untick the box or add it in Sellable Products.")
         if product and product.pricing_type == Product.PricingType.AREA:
             if not cleaned.get("width") or not cleaned.get("height"):
                 raise forms.ValidationError("Width and height are required for area-based products.")
