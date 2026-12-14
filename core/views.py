@@ -36,7 +36,8 @@ from .models import (
     QuotationItem,
     QuotationItemExtraCost,
 )
-from .services import calculate_quick_item, recalculate_quotation_item
+from .services import calculate_quick_item, recalculate_quotation_item, capture_saved_costs
+from . import reporting
 
 
 admin_required = user_passes_test(lambda user: user.is_authenticated and user.is_active and user.is_staff, login_url="login")
@@ -62,26 +63,27 @@ def _project_consumption_summary(quotation):
 
 @admin_required
 def dashboard(request):
-    project_quotations = Quotation.objects.select_related("client", "created_by").order_by("-quotation_date", "-id")
-    selected_quotation = None
-    selected_id = request.GET.get("quotation", "").strip()
-    if selected_id.isdigit():
-        selected_quotation = project_quotations.filter(pk=int(selected_id)).first()
-    if selected_quotation is None:
-        selected_quotation = project_quotations.first()
-
+    year,mode=reporting.selection(request.GET)
+    years=sorted(set(reporting.available_years())|{year},reverse=True)
     context = {
         "client_count": Client.objects.filter(active=True).count(),
         "cost_item_count": CostItem.objects.filter(active=True).count(),
         "product_count": Product.objects.filter(active=True).count(),
         "quotation_count": Quotation.objects.count(),
         "recent_quotations": Quotation.objects.select_related("client", "created_by")[:8],
-        "project_quotations": project_quotations,
-        "selected_quotation": selected_quotation,
-        "consumption_summary": _project_consumption_summary(selected_quotation),
         "quick_products": Product.objects.filter(active=True).order_by("name"),
+        "trend":reporting.monthly_project_trend(year,mode),
+        "trend_years":years,
     }
     return render(request, "core/dashboard.html", context)
+
+
+@admin_required
+def project_trend(request):
+    year,mode=reporting.selection(request.GET)
+    response=JsonResponse(reporting.monthly_project_trend(year,mode))
+    response["Cache-Control"]="no-store"
+    return response
 
 
 def _decimal_from_payload(payload, key, default="0", *, allow_blank=True):
@@ -222,8 +224,10 @@ def cost_item_create(request):
 
 @admin_required
 def cost_item_edit(request, pk):
-    item = get_object_or_404(CostItem, pk=pk)
-    return _save_form(request, CostItemForm, "core/form.html", "cost_item_list", item, "Edit Cost Item", "Cost item updated.")
+    with transaction.atomic():
+        items=CostItem.objects.select_for_update() if request.method=="POST" else CostItem.objects
+        item=get_object_or_404(items,pk=pk)
+        return _save_form(request, CostItemForm, "core/form.html", "cost_item_list", item, "Edit Cost Item", "Cost item updated.")
 
 
 @admin_required
@@ -400,8 +404,9 @@ def quotation_item_create(request, quote_pk):
     if request.method == "POST" and form.is_valid():
         item = form.save(commit=False)
         item.quotation = quotation
-        item.save()
-        recalculate_quotation_item(item)
+        with transaction.atomic():
+            item.save()
+            recalculate_quotation_item(item)
         messages.success(request, "Quotation item added with itemized cost snapshot.")
         return redirect("quotation_detail", pk=quotation.pk)
     return render(request, "core/form.html", {"form": form, "title": f"Add Item – {quotation.quote_number}"})
@@ -410,12 +415,20 @@ def quotation_item_create(request, quote_pk):
 @admin_required
 def quotation_item_edit(request, pk):
     item = get_object_or_404(QuotationItem.objects.select_related("quotation", "product"), pk=pk)
+    original_product=item.product_id
+    saved=capture_saved_costs(item)
     form = QuotationItemForm(request.POST or None, instance=item, quotation=item.quotation)
     if request.method == "POST" and form.is_valid():
-        item = form.save()
-        recalculate_quotation_item(item)
-        messages.success(request, "Quotation item and cost snapshot updated.")
-        return redirect("quotation_detail", pk=item.quotation_id)
+        refresh=form.cleaned_data.get("refresh_current_costs") or form.cleaned_data["product"].pk!=original_product
+        if not saved and not refresh and set(form.changed_data)-{"description","refresh_current_costs"}:
+            form.add_error(None,"This older line has no saved breakdown. To change its quantities or rates, explicitly select Refresh this line with today's material costs.")
+        else:
+            with transaction.atomic():
+                item = form.save()
+                if saved or refresh:
+                    recalculate_quotation_item(item,saved=None if refresh else saved,minimum_override=saved["minimum"] if saved and original_product==item.product_id else None)
+            messages.success(request, "Quotation item updated." + (" Saved material rates preserved." if saved and not refresh else ""))
+            return redirect("quotation_detail", pk=item.quotation_id)
     return render(request, "core/form.html", {"form": form, "title": "Edit Quotation Item"})
 
 
@@ -433,12 +446,17 @@ def quotation_item_delete(request, pk):
 @admin_required
 def extra_cost_create(request, item_pk):
     item = get_object_or_404(QuotationItem.objects.select_related("quotation", "product"), pk=item_pk)
+    saved=capture_saved_costs(item)
     form = QuotationItemExtraCostForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        extra = form.save(commit=False)
-        extra.quotation_item = item
-        extra.save()
-        recalculate_quotation_item(item)
+        if saved is None:
+            form.add_error(None,"This line has no saved cost breakdown. Review and explicitly refresh its costs before adding an extra.")
+            return render(request,"core/form.html",{"form":form,"title":f"Add Job-Specific Cost – {item.product.name}"})
+        with transaction.atomic():
+            extra = form.save(commit=False)
+            extra.quotation_item = item
+            extra.save()
+            recalculate_quotation_item(item,saved=saved)
         messages.success(request, "Job-specific cost added and totals recalculated.")
         return redirect("quotation_detail", pk=item.quotation_id)
     return render(request, "core/form.html", {"form": form, "title": f"Add Job-Specific Cost – {item.product.name}"})
@@ -447,10 +465,15 @@ def extra_cost_create(request, item_pk):
 @admin_required
 def extra_cost_edit(request, pk):
     extra = get_object_or_404(QuotationItemExtraCost.objects.select_related("quotation_item__quotation"), pk=pk)
+    saved=capture_saved_costs(extra.quotation_item)
     form = QuotationItemExtraCostForm(request.POST or None, instance=extra)
     if request.method == "POST" and form.is_valid():
-        extra = form.save()
-        recalculate_quotation_item(extra.quotation_item)
+        if saved is None:
+            form.add_error(None,"Review and explicitly refresh this line's missing cost breakdown before editing extras.")
+            return render(request,"core/form.html",{"form":form,"title":"Edit Job-Specific Cost"})
+        with transaction.atomic():
+            extra = form.save()
+            recalculate_quotation_item(extra.quotation_item,saved=saved)
         messages.success(request, "Job-specific cost updated.")
         return redirect("quotation_detail", pk=extra.quotation_item.quotation_id)
     return render(request, "core/form.html", {"form": form, "title": "Edit Job-Specific Cost"})
@@ -461,8 +484,13 @@ def extra_cost_delete(request, pk):
     extra = get_object_or_404(QuotationItemExtraCost.objects.select_related("quotation_item__quotation"), pk=pk)
     item = extra.quotation_item
     if request.method == "POST":
-        extra.delete()
-        recalculate_quotation_item(item)
+        saved=capture_saved_costs(item)
+        if saved is None:
+            messages.error(request,"Review and explicitly refresh this line's missing cost breakdown before deleting extras.")
+            return redirect("quotation_detail",pk=item.quotation_id)
+        with transaction.atomic():
+            extra.delete()
+            recalculate_quotation_item(item,saved=saved)
         messages.success(request, "Job-specific cost deleted.")
         return redirect("quotation_detail", pk=item.quotation_id)
     return render(request, "core/confirm_delete.html", {"object": extra, "label": "Job-specific cost"})

@@ -131,3 +131,13 @@ python manage.py makemigrations --check --dry-run
 ```
 
 To accelerate first-day stock setup, management can download and fill the Bulk opening stock Excel template. Validate it before posting. Imports are transactional, reject existing SKU codes, and never overwrite balances. Example rows are on a separate sheet and are not imported.
+
+### Supplier purchase prices and quotation cost synchronization
+
+Inventory & prices now separates **latest supplier purchase price** from **weighted-average inventory value**. An inventory keeper can enter the cost of one full sheet, full roll (including the supplier's full length in feet), piece or other stock unit, plus the VAT basis and source reference. The review screen shows the exact conversion before posting and warns about large changes. Optionally enter the number of units delivered to create a pending receipt request at the reported invoice total; management still verifies the quantity and actual valuation before posting.
+
+Management must connect each exact full purchasable stock size to its matching quotation cost item once using **Quotation connection**. There is only one stock price source per quotation cost item. An unconnected purchase price is recorded without changing quotation costs. Never link an offcut or a different grade, thickness or width. A 48 × 96 inch board at ₱900 costs ₱28.1250/sq.ft.; a 54-inch-wide × 164-foot roll at ₱3,800 costs ₱5.1491/sq.ft. Use the same VAT basis as the connected cost item. For consumables, only directly compatible units may be connected; ink per-liter to per-square-foot coverage requires a separately measured recipe, not a guessed conversion.
+
+On confirmation, only the linked material **unit cost** is updated. Walk-in, tie-up, minimum selling prices, saved quotation totals and cost breakdowns, job allocations, and historical stock valuations are not repriced. The existing quote edit form keeps saved material rates unless an admin explicitly refreshes the cost snapshot or changes the product. New lines and quick estimates use the current cost. Price changes and syncs retain their source reference, time, employee and previous/new rate. Cost links and changes are reviewed, stale confirmations are rejected, and connection settings are manager-only.
+
+The admin dashboard's monthly line chart has two separate views: accepted quotation sales/estimated costs by quotation date, and delivered job sales/actual costs by delivery date. It excludes draft/test/rejected quotations from sales, never adds accepted quotations and delivered jobs together, excludes VAT, and refreshes once a minute while open. Exact totals are shown separately from the plotted values; individual job/quotation costs stay available on their respective detail screens.

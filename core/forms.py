@@ -72,6 +72,13 @@ class ClientForm(StyledModelForm):
 
 
 class CostItemForm(StyledModelForm):
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        if self.instance.pk and hasattr(self.instance,"inventory_price_link"):
+            for name in ["unit_cost","unit","vat_inclusive","category","active"]:
+                self.fields[name].disabled=True
+                self.fields[name].help_text="Connected to Inventory & prices. Management can disconnect the source before changing the unit, VAT basis or active status."
+
     class Meta:
         model = CostItem
         fields = [
@@ -164,8 +171,13 @@ class QuotationItemForm(StyledModelForm):
     def __init__(self, *args, quotation=None, **kwargs):
         self.quotation = quotation
         super().__init__(*args, **kwargs)
+        self.saved_product_id=self.instance.product_id if self.instance.pk else None
+        self.saved_selling_rate=self.instance.selling_rate if self.instance.pk else None
+        if self.instance.pk:
+            self.fields["refresh_current_costs"]=forms.BooleanField(required=False,label="Refresh this line with today's material costs (optional)",
+                help_text="Normally leave unchecked to preserve the saved material rates. Check only if you intentionally want to reprice this line's costs; its selling rate stays as entered.")
         self.fields["selling_rate"].required = False
-        self.fields["selling_rate"].help_text = "Leave blank to use the product's Walk-In or Tie-Up rate."
+        self.fields["selling_rate"].help_text = ("Leave blank to keep the saved selling rate for the same product." if self.instance.pk else "Leave blank to use the product's Walk-In or Tie-Up rate.")
         self.fields["selling_price_override"].label = "Manual Selling Price Override (Before VAT)"
         self.fields["selling_price_override"].help_text = (
             "Optional. When entered, this exact amount becomes the final selling price before VAT "
@@ -189,6 +201,9 @@ class QuotationItemForm(StyledModelForm):
             if not cleaned.get("width") or not cleaned.get("height"):
                 raise forms.ValidationError("Width and height are required for area-based products.")
         if product and not cleaned.get("selling_rate"):
+            if self.saved_product_id==product.pk and self.saved_selling_rate is not None:
+                cleaned["selling_rate"]=self.saved_selling_rate
+                return cleaned
             customer_type = self.quotation.customer_type if self.quotation else Quotation.CustomerType.WALK_IN
             cleaned["selling_rate"] = (
                 product.tie_up_rate if customer_type == Quotation.CustomerType.TIE_UP else product.walk_in_rate

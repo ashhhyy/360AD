@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% load pricing_tags %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">Step 1 of 2 · Supplier price</p><h1>Update purchase price</h1><p>{{ item.material.name }} · {{ item.dimensions }}</p></div><a class="btn secondary" href="{% url 'ops_inventory' %}">Back to materials</a></div>
+<div class="inv-price-context"><div class="inv-stat"><span>Current supplier price</span>{% if item.current_purchase %}<strong>₱{{ item.current_purchase.amount|number2 }}</strong><small>per {{ item.purchase_unit_label }} · {{ item.current_purchase.created_at|date:"M d, Y" }}{% if item.current_purchase.roll_length_ft %} · {{ item.current_purchase.roll_length_ft|floatformat:"-4g" }} ft roll{% endif %}</small>{% else %}<strong>Not entered</strong>{% endif %}</div>
+<div class="inv-stat"><span>Stock available</span><strong>{{ item.quantity|floatformat:"-4g" }} {{ item.get_unit_display }}</strong><small>{{ item.label }} · {{ item.code }}</small></div>
+<div class="inv-stat"><span>Quotation costing</span>{% if cost %}<strong class="inv-success-text">Connected</strong><small>{{ cost.name }} · {{ cost.get_unit_display }}</small>{% else %}<strong>Not connected</strong><small>Management links the exact cost item once</small>{% endif %}</div></div>
+<section class="panel form-panel">
+<p class="ops-form-hint"><strong>Enter the amount you pay the supplier.</strong> This is not your selling price. It updates new quotation costs once connected; no existing quotation or stock balance is changed.</p>
+<form method="post" class="grid-form">{% csrf_token %}
+{% if form.non_field_errors %}<div class="alert error full-row">{{ form.non_field_errors }}</div>{% endif %}
+{% for field in form %}{% if field.name != "received_packages" %}<div class="field {% if field.name == 'reference' %}full-row{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>{% endif %}{% endfor %}
+<details class="inv-more full-row" {% if form.received_packages.value or form.received_packages.errors %}open{% endif %}><summary>Also record a delivery (optional)</summary><div class="field"><label for="{{ form.received_packages.id_for_label }}">{{ form.received_packages.label }}</label>{{ form.received_packages }}<small>{{ form.received_packages.help_text }}</small>{% for error in form.received_packages.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div></details>
+<div class="form-actions full-row"><button class="btn primary" type="submit" name="action" value="review">Review price change →</button><a class="btn secondary" href="{% url 'ops_inventory' %}">Cancel</a><a href="{% url 'ops_purchase_history' item.pk %}">View previous prices</a></div>
+</form></section>
+{% endblock %}

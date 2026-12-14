@@ -7,6 +7,8 @@ from django.db import transaction
 
 from .access import INVENTORY, PRODUCTION
 from .models import ActualExpense, Department, Job, Material, StockItem, StockMove, ZERO
+from core.models import CostItem
+from . import pricing
 
 
 def amount(**kwargs):
@@ -78,13 +80,15 @@ class MaterialForm(OpsFormMixin, forms.ModelForm):
     class Meta:
         model = Material
         fields = ["name", "kind", "cost_item"]
+        labels={"name":"Material name / grade","kind":"Material type","cost_item":"Suggested quotation material (optional)"}
+        help_texts={"cost_item":"Optional suggestion only. Management connects an exact purchasable material size on the Inventory & prices page."}
 
 
 class StockItemForm(OpsFormMixin, forms.ModelForm):
     class Meta:
         model = StockItem
-        fields = ["material", "code", "label", "width_in", "length_in", "unit", "location", "minimum"]
-        labels = {"width_in": "Width (inches)", "length_in": "Length (inches, boards only)", "minimum": "Low-stock level"}
+        fields = ["material", "code", "label", "width_in", "length_in", "unit", "location", "minimum", "is_offcut"]
+        labels = {"material":"Material type / grade","code":"Unique item code","label":"Size / description","width_in": "Width (inches)", "length_in": "Length (inches, boards only)", "minimum": "Low-stock level","is_offcut":"Reusable cut board (not purchased separately)"}
 
     def clean(self):
         c = super().clean()
@@ -98,6 +102,8 @@ class StockItemForm(OpsFormMixin, forms.ModelForm):
             raise forms.ValidationError("Roll media requires width in inches, blank length, and linear ft as the unit.")
         if material.kind == Material.Kind.SUPPLY and (w or l):
             raise forms.ValidationError("Consumables do not need width or length.")
+        if c.get("is_offcut") and material.kind != Material.Kind.BOARD:
+            raise forms.ValidationError("Only board variants can be marked as reusable offcuts.")
         return c
 
 
@@ -110,11 +116,18 @@ class StockSettingsForm(OpsFormMixin, forms.ModelForm):
         active = self.cleaned_data["active"]
         if not active and self.instance.quantity:
             raise forms.ValidationError("Items with stock on hand cannot be deactivated.")
+        if not active and hasattr(self.instance,"quote_price_link"):
+            raise forms.ValidationError("Disconnect the quotation cost before deactivating its supplier stock source.")
         return active
 
 
+class StockChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self,item):
+        return f"{item.material.name} • {item.label} • {item.dimensions} — {item.quantity:g} {item.get_unit_display()} available"
+
+
 def stock_field(**kwargs):
-    return forms.ModelChoiceField(queryset=StockItem.objects.filter(active=True).select_related("material"), **kwargs)
+    return StockChoiceField(queryset=StockItem.objects.filter(active=True).select_related("material"), **kwargs)
 
 
 def job_field(**kwargs):
@@ -125,10 +138,16 @@ class ReceiptRequestForm(OpsFormMixin, forms.Form):
     item = stock_field(label="Stock item")
     quantity = quantity()
     reference = forms.CharField(max_length=200, help_text="Supplier / DR / invoice / opening balance reference.")
+    reported_total_cost = amount(label="Total actual invoice cost for this receipt (₱)", required=False,
+                                 help_text="Total for all the stock received. Use actual invoice/landed cost, not the selling price. Management verifies before posting.")
 
 
 class ReceiptForm(ReceiptRequestForm):
     total_cost = amount(label="Total purchase cost for this quantity (₱)", help_text="Use the approved landed cost; exclude recoverable VAT. For opening balance, use verified historical cost.")
+
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.fields.pop("reported_total_cost",None)
 
 
 class ReceiptApprovalForm(OpsFormMixin, forms.Form):
@@ -279,3 +298,84 @@ class OffcutForm(OpsFormMixin, forms.Form):
 class OpeningImportForm(OpsFormMixin, forms.Form):
     workbook = forms.FileField(help_text="Use the downloaded XLSX template. Existing stock codes cannot be overwritten.")
     action = forms.ChoiceField(choices=[("validate", "Validate only (no changes)"), ("post", "Post all opening records")], initial="validate")
+
+
+class PurchasePriceForm(OpsFormMixin, forms.Form):
+    amount = amount(label="Supplier price (₱)", help_text="Enter the full price of ONE purchase unit, not its cost per square foot.")
+    roll_length_ft = forms.DecimalField(max_digits=12, decimal_places=4, min_value=Decimal("0.0001"),
+                                         required=False, label="Full supplier roll length (ft)",
+                                         help_text="For example, 164 ft. Use the original supplier roll length, never the remaining stock length.")
+    vat_basis = forms.ChoiceField(label="VAT basis", choices=[("IN","Price includes VAT"),("EX","Price excludes VAT")])
+    supplier = forms.CharField(required=False,max_length=160,label="Supplier")
+    reference = forms.CharField(max_length=200,label="Supplier price reference",help_text="Invoice number, supplier quote or price-list reference.")
+    received_packages=forms.DecimalField(max_digits=12,decimal_places=4,min_value=Decimal("0.0001"),required=False,
+        label="Quantity received",help_text="Optional. Leave blank if this is only a supplier price change. A delivery request goes to management for approval.")
+
+    def __init__(self,*args,item,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.item=item
+        self.fields["amount"].label=f"Price for 1 {item.purchase_unit_label} (₱)"
+        self.fields["received_packages"].label=f"Quantity received in {item.purchase_unit_label}s (optional)" if item.material.kind in {Material.Kind.BOARD,Material.Kind.ROLL} or item.unit==StockItem.Unit.PIECE else f"Quantity received ({item.get_unit_display}, optional)"
+        self.fields["amount"].min_value=Decimal("0.01")
+        # Field validator explicitly checks strictly positive value.
+        if item.material.kind != Material.Kind.ROLL:
+            self.fields.pop("roll_length_ft",None)
+        else:
+            self.fields["roll_length_ft"].required=True
+        cost=pricing.linked_cost(item)
+        if cost:
+            basis="IN" if cost.vat_inclusive else "EX"
+            self.fields["vat_basis"].choices=[(basis,"Price includes VAT" if basis=="IN" else "Price excludes VAT")]
+            self.fields["vat_basis"].initial=basis
+            self.fields["vat_basis"].help_text="Must match the basis of the connected quotation cost. Enter the price on this basis."
+        current=item.current_purchase
+        if current:
+            self.fields["amount"].initial=current.amount
+            self.fields["supplier"].initial=current.supplier
+            if "roll_length_ft" in self.fields:
+                self.fields["roll_length_ft"].initial=current.roll_length_ft
+            if not cost:
+                self.fields["vat_basis"].initial="IN" if current.vat_inclusive else "EX"
+        elif not cost:
+            self.fields["vat_basis"].initial="IN"
+
+    def clean(self):
+        c=super().clean()
+        if not self._errors:
+            try:
+                pricing.validate_purchase(self.item,c["amount"],c.get("roll_length_ft"))
+                pricing.receipt_details(self.item,c["amount"],c.get("roll_length_ft"),c.get("received_packages"))
+            except forms.ValidationError:
+                raise
+        return c
+
+
+class PriceLinkForm(OpsFormMixin, forms.Form):
+    cost_item = forms.ModelChoiceField(queryset=CostItem.objects.none(),label="Quotation cost item",
+                                      help_text="Choose the exact grade, width/material and unit used by quotation recipes. This is a one-time connection.")
+
+    def __init__(self,*args,item,**kwargs):
+        super().__init__(*args,**kwargs)
+        from django.db.models import Q
+        self.item=item
+        candidates=CostItem.objects.filter(active=True,category__in=pricing.PURCHASABLE).filter(
+            Q(inventory_price_link__isnull=True)|Q(inventory_price_link__item=item))
+        if item.material.kind==Material.Kind.BOARD:
+            candidates=candidates.filter(unit__in=[CostItem.Unit.SQFT,CostItem.Unit.PIECE])
+        elif item.material.kind==Material.Kind.ROLL:
+            candidates=candidates.filter(unit=CostItem.Unit.SQFT)
+        elif item.unit==StockItem.Unit.PIECE:
+            candidates=candidates.filter(unit__in=[CostItem.Unit.PIECE,CostItem.Unit.UNIT])
+        else:
+            candidates=candidates.filter(unit=CostItem.Unit.UNIT)
+        self.fields["cost_item"].queryset=candidates
+        self.fields["cost_item"].label_from_instance=lambda c:f"{c.name} · {c.get_unit_display()} · ₱{c.unit_cost:,.4f}"
+        current=pricing.linked_cost(item)
+        suggestion=current or item.material.cost_item
+        if suggestion and candidates.filter(pk=suggestion.pk).exists():
+            self.fields["cost_item"].initial=suggestion.pk
+
+    def clean_cost_item(self):
+        cost=self.cleaned_data["cost_item"]
+        pricing.compatible(self.item,cost)
+        return cost

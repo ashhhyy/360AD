@@ -15,7 +15,7 @@
   <a class="skip-link" href="#main-content">Skip to main content</a>
   {% if user.is_authenticated %}
   <aside class="sidebar" id="app-sidebar">
-    <a class="sidebar-logo" href="{% if ops_manager %}{% url 'dashboard' %}{% else %}{% url 'ops_home' %}{% endif %}" aria-label="360 A.D Dashboard">
+    <a class="sidebar-logo" href="{% if ops_manager %}{% url 'dashboard' %}{% elif ops_inventory and not ops_production %}{% url 'ops_inventory' %}{% else %}{% url 'ops_home' %}{% endif %}" aria-label="360 A.D Dashboard">
       <img src="{% static 'core/360ad-logo.png' %}" alt="360 A.D — Ability to Disrupt">
     </a>
     <nav aria-label="Main navigation">
@@ -27,7 +27,7 @@
       <p class="nav-label">Operations</p>
       <a {% if request.resolver_match.url_name == 'ops_home' %}class="active"{% endif %} href="{% url 'ops_home' %}">Operations dashboard</a>
       <a {% if '/operations/jobs/' in request.path %}class="active"{% endif %} href="{% url 'ops_jobs' %}">Job orders</a>
-      {% if ops_inventory %}<a {% if '/operations/inventory/' in request.path %}class="active"{% endif %} href="{% url 'ops_inventory' %}">Inventory</a>{% endif %}
+      {% if ops_inventory %}<a {% if '/operations/inventory/' in request.path %}class="active"{% endif %} href="{% url 'ops_inventory' %}">Inventory &amp; prices</a>{% endif %}
       {% if ops_manager %}<a {% if '/operations/users/' in request.path %}class="active"{% endif %} href="{% url 'ops_users' %}">Staff accounts</a>{% endif %}
       {% endif %}
       {% if ops_manager %}

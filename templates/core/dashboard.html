@@ -21,42 +21,26 @@
   </tbody></table></div>
 </section>
 
-<section class="panel featured-panel project-cost-panel">
-  <div class="panel-head">
-    <div><p class="section-kicker">Project workspace</p><h2>Project Cost Consumption</h2><p>Focus on one quotation at a time to review materials, production usage, and true cost.</p></div>
-    {% if selected_quotation %}<a class="btn primary" href="{% url 'quotation_additional_cost_create' selected_quotation.pk %}?return=dashboard">+ Custom Project Cost</a>{% endif %}
-  </div>
-  {% if project_quotations %}
-  <form class="project-filter" method="get">
-    <div class="field"><label for="project-quotation">Quotation / Project</label><select class="form-control" id="project-quotation" name="quotation" required>{% for quote in project_quotations %}<option value="{{ quote.pk }}" {% if selected_quotation.pk == quote.pk %}selected{% endif %}>{{ quote.quote_number }} — {{ quote.project_name|default:quote.client }}</option>{% endfor %}</select></div>
-    <button class="btn secondary" type="submit">View Project</button>
-  </form>
-
-  <div class="project-heading"><div><p class="eyebrow">SELECTED PROJECT</p><h3>{{ selected_quotation.project_name|default:selected_quotation.client }}</h3><p>{{ selected_quotation.quote_number }} · {{ selected_quotation.client }}</p></div><a href="{% url 'quotation_detail' selected_quotation.pk %}">Open full quotation →</a></div>
-  <div class="kpi-grid project-cost-kpis">
-    <div class="kpi"><span>Itemized Production Cost</span><strong>₱{{ selected_quotation.item_cost_total|number2 }}</strong></div>
-    <div class="kpi"><span>Custom Project Costs</span><strong>₱{{ selected_quotation.additional_cost_total|number2 }}</strong></div>
-    <div class="kpi"><span>Total True Cost</span><strong>₱{{ selected_quotation.total_cost|number2 }}</strong></div>
-    <div class="kpi gp-kpi"><span>Gross Profit</span><strong>₱{{ selected_quotation.gross_profit|number2 }}</strong><small>{{ selected_quotation.gp_margin|number2 }}% GP margin</small></div>
-  </div>
-
-  <details class="workspace-disclosure" open>
-    <summary><div><h3>Material & Production Consumption</h3><p>Matching components are combined across every item in this project.</p></div></summary>
-    <div class="workspace-disclosure-body"><div class="table-wrap"><table data-table data-search-placeholder="Search material or production cost..."><thead><tr><th>Cost Item</th><th>Category</th><th data-sort-type="number">Total Consumed</th><th>Unit</th><th data-sort-type="number">Total Cost</th></tr></thead><tbody>
-      {% for line in consumption_summary %}<tr><td><strong>{{ line.name }}</strong></td><td>{{ line.category }}</td><td data-sort-value="{{ line.total_consumed }}">{% if line.unit_label == 'cost only' %}—{% else %}{{ line.total_consumed|number2 }}{% endif %}</td><td>{{ line.unit_label }}</td><td data-sort-value="{{ line.total_cost }}"><strong>₱{{ line.total_cost|number2 }}</strong></td></tr>{% empty %}<tr><td colspan="5" class="empty">No calculated item costs yet. Add or resave a quotation item to create its cost snapshot.</td></tr>{% endfor %}
-    </tbody></table></div></div>
-  </details>
-
-  <details class="workspace-disclosure">
-    <summary><div><h3>Custom Project Costs</h3><p>Delivery, parking, permits, outsourced labor, and other project-only expenses.</p></div><strong>₱{{ selected_quotation.additional_cost_total|number2 }}</strong></summary>
-    <div class="workspace-disclosure-body">
-      <div class="section-actions"><a class="btn secondary" href="{% url 'quotation_additional_cost_create' selected_quotation.pk %}?return=dashboard">+ Add cost</a></div>
-      <div class="table-wrap"><table data-table data-search-placeholder="Search custom project costs..."><thead><tr><th>Cost</th><th>Category</th><th>Notes</th><th>Added By</th><th data-sort-type="number">Amount</th><th data-no-sort="true"></th></tr></thead><tbody>
-        {% for cost in selected_quotation.additional_costs.all %}<tr><td><strong>{{ cost.name }}</strong></td><td>{{ cost.get_category_display }}</td><td>{{ cost.notes|default:"—" }}</td><td>{{ cost.created_by.get_full_name|default:cost.created_by.username }}</td><td data-sort-value="{{ cost.amount }}"><strong>₱{{ cost.amount|number2 }}</strong></td><td class="actions"><a href="{% url 'quotation_additional_cost_edit' cost.pk %}?return=dashboard">Edit</a><a class="danger-link" href="{% url 'quotation_additional_cost_delete' cost.pk %}?return=dashboard">Delete</a></td></tr>{% empty %}<tr><td colspan="6" class="empty">No custom project costs added.</td></tr>{% endfor %}
-      </tbody><tfoot><tr><td colspan="4">Custom Cost Total</td><td colspan="2">₱{{ selected_quotation.additional_cost_total|number2 }}</td></tr></tfoot></table></div>
+<section class="panel featured-panel monthly-trend" id="monthly-trend" data-trend-url="{% url 'project_trend' %}">
+  <div class="panel-head trend-heading">
+    <div><p class="section-kicker">Live business performance</p><h2>Monthly project cost &amp; sales</h2><p id="trend-description">{% if trend.mode == "delivered" %}Delivered job orders by delivery date. Actual job costs posted to stock and expenses.{% else %}Accepted quotations by quotation date. Estimated cost from saved quotations; not cash received.{% endif %}</p></div>
+    <div class="trend-controls">
+      <label>View<select id="trend-mode"><option value="accepted" {% if trend.mode == "accepted" %}selected{% endif %}>Accepted quotations</option><option value="delivered" {% if trend.mode == "delivered" %}selected{% endif %}>Delivered jobs</option></select></label>
+      <label>Year<select id="trend-year">{% for year in trend_years %}<option value="{{ year }}" {% if year == trend.year %}selected{% endif %}>{{ year }}</option>{% endfor %}</select></label>
+      <button type="button" class="btn secondary" id="trend-refresh">Refresh</button>
     </div>
-  </details>
-  {% else %}<div class="empty-state"><h3>No project available</h3><p>Create a quotation first to track its material consumption and custom costs.</p></div>{% endif %}
+  </div>
+  <div class="trend-summary">
+    <div><span id="trend-sales-label">{% if trend.mode == "delivered" %}Delivered sales{% else %}Accepted sales{% endif %} (ex-VAT)</span><strong id="trend-total-sales">₱{{ trend.total_sales|number2 }}</strong></div>
+    <div><span id="trend-cost-label">{% if trend.mode == "delivered" %}Actual job cost{% else %}Estimated project cost{% endif %}</span><strong id="trend-total-cost">₱{{ trend.total_cost|number2 }}</strong></div>
+    <div><span id="trend-profit-label">{% if trend.mode == "delivered" %}Gross profit{% else %}Estimated gross profit{% endif %}</span><strong id="trend-total-profit">₱{{ trend.profit|number2 }}</strong><small id="trend-project-count">{{ trend.count }} record{{ trend.count|pluralize }}</small></div>
+  </div>
+  <div class="trend-legend"><span><i class="trend-key sales-key"></i> Sales (before VAT)</span><span><i class="trend-key cost-key"></i> Project cost</span><small id="trend-live" aria-live="polite">Updated {{ trend.updated }} · auto-refresh every minute</small></div>
+  <div class="trend-chart-wrap"><svg id="trend-chart" viewBox="0 0 900 300" role="img" aria-label="Monthly sales and project cost line graph"></svg></div>
+  <p class="trend-point-detail" id="trend-point-detail" aria-live="polite">Hover or select a month to see its exact values. Future months without records are not plotted.</p>
+  <details class="workspace-disclosure"><summary><div><h3>Monthly totals</h3><p>See the exact peso figures behind the chart.</p></div></summary><div class="workspace-disclosure-body table-wrap"><table><thead><tr><th>Month</th><th>Sales (ex-VAT)</th><th>Project cost</th><th>Records</th></tr></thead><tbody id="trend-table">{% for m in trend.months %}<tr><td>{{ m.month }}</td><td>₱{{ m.sales|number2 }}</td><td>₱{{ m.cost|number2 }}</td><td>{{ m.count }}</td></tr>{% endfor %}</tbody></table></div></details>
+  <p class="muted">Individual cost breakdowns and custom project expenses remain available inside each quotation. For actual departmental profitability, open <a href="{% url 'ops_home' %}">Operations dashboard</a>.</p>
+  {{ trend|json_script:"monthly-trend-data" }}
 </section>
 
 <details class="panel disclosure-panel quick-calculator" data-preview-url="{% url 'quick_calculator_preview' %}">
@@ -85,4 +69,4 @@
   </div>
 </details>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'core/quick-calculator.js' %}" defer></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'core/quick-calculator.js' %}" defer></script><script src="{% static 'core/monthly-trend.js' %}" defer></script>{% endblock %}

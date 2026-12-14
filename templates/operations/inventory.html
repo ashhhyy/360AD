@@ -1,7 +1,66 @@
 {% extends "base.html" %}{% load pricing_tags %}
-{% block content %}<div class="page-heading"><div><p class="eyebrow">Stores / material control</p><h1>Inventory</h1><p>Full sheets, reusable offcuts, roll lengths and supplies.</p></div>{% if ops_manager %}<div class="ops-actions"><a class="btn secondary" href="{% url 'ops_material_create' %}">+ Material family</a><a class="btn primary" href="{% url 'ops_stock_create' %}">+ Stock SKU</a><a class="btn secondary" href="{% url 'ops_opening_import' %}">Bulk opening stock (Excel)</a></div>{% endif %}</div>
-<section class="panel"><h2>Stock actions</h2><div class="ops-actions"><a class="btn primary" href="{% url 'ops_issue' %}">Issue to job</a><a class="btn secondary" href="{% url 'ops_cut' %}">Cut board</a><a class="btn secondary" href="{% url 'ops_return' %}">Return</a><a class="btn secondary" href="{% url 'ops_scrap' %}">Scrap</a><a class="btn secondary" href="{% url 'ops_receipt_request' %}">Log receipt</a>{% if ops_manager %}<a class="btn secondary" href="{% url 'ops_receipt' %}">Post opening / receipt</a>{% endif %}<a class="btn secondary" href="{% url 'ops_count' %}">Count stock</a><a class="btn secondary" href="{% url 'ops_receipts' %}">Receipts</a><a class="btn secondary" href="{% url 'ops_counts' %}">Count reviews</a><a class="btn secondary" href="{% url 'ops_moves' %}">Movement log</a></div></section>
-<section class="panel"><form class="ops-filter" method="get"><input name="q" placeholder="Material, size, code, location" value="{{ request.GET.q }}"><label><input type="checkbox" name="low" value="1" {% if request.GET.low %}checked{% endif %}> Low stock only</label><button class="btn secondary">Filter</button></form>
-<div class="table-wrap"><table class="ops-table"><thead><tr><th>Material / SKU</th><th>Dimensions</th><th>On hand</th><th>Minimum</th><th>Location</th>{% if ops_manager %}<th>Value</th><th>Avg cost / unit</th>{% endif %}<th>Details</th></tr></thead><tbody>
-{% for i in items %}<tr><td><strong>{{ i.material.name }}</strong><small>{{ i.code }} · {{ i.label }}{% if not i.active %} · inactive{% endif %}</small></td><td>{{ i.dimensions }}</td><td {% if i.low %}class="ops-risk"{% endif %}>{{ i.quantity|floatformat:"-4g" }} {{ i.get_unit_display }}</td><td>{{ i.minimum|floatformat:"-4g" }}</td><td>{{ i.location|default:"—" }}</td>{% if ops_manager %}<td>₱{{ i.value|number2 }}</td><td>₱{{ i.average_cost|floatformat:"4g" }}</td>{% endif %}<td><a href="{% url 'ops_moves' %}?item={{ i.pk }}">History</a>{% if ops_manager %} · <a href="{% url 'ops_stock_edit' i.pk %}">Settings</a>{% endif %}</td></tr>{% empty %}<tr><td colspan="8">No stock SKUs. Management must create material families and sizes, then post opening counts.</td></tr>{% endfor %}
-</tbody></table></div></section>{% endblock %}
+{% block content %}
+<div class="page-heading inv-heading">
+  <div><p class="eyebrow">Inventory &amp; supplier prices</p><h1>Materials on hand</h1><p>See what is available, record deliveries and update the price you pay suppliers.</p></div>
+  {% if ops_manager %}<details class="inv-setup"><summary class="btn secondary">Manage inventory setup</summary><div class="inv-setup-panel"><a href="{% url 'ops_material_create' %}">Add material family</a><a href="{% url 'ops_stock_create' %}">Add material size</a><a href="{% url 'ops_opening_import' %}">Import opening stock (Excel)</a><a href="{% url 'ops_receipt' %}">Post receipt / opening balance</a></div></details>{% endif %}
+</div>
+<div class="inv-stats">
+  <a class="inv-stat" href="{% url 'ops_inventory' %}"><span>Active material sizes</span><strong>{{ stock_count }}</strong><small>All tracked materials</small></a>
+  <a class="inv-stat {% if low_count %}inv-alert{% endif %}" href="{% url 'ops_inventory' %}?low=1"><span>Low stock</span><strong>{{ low_count }}</strong><small>At or below minimum</small></a>
+  <a class="inv-stat" href="{% url 'ops_inventory' %}?missing=1"><span>Prices to enter</span><strong>{{ missing_price_count }}</strong><small>Full supplier stock only</small></a>
+  <a class="inv-stat" href="{% url 'ops_receipts' %}"><span>Pending deliveries</span><strong>{{ pending_receipts }}</strong><small>Awaiting stock approval</small></a>
+</div>
+<section class="panel inv-actions-panel">
+  <div class="panel-head"><div><p class="section-kicker">Daily tasks</p><h2>What would you like to do?</h2></div></div>
+  <div class="inv-task-grid">
+    <a href="{% url 'ops_receipt_request' %}" class="inv-task"><span class="inv-task-icon" aria-hidden="true">＋</span><strong>Receive delivery</strong><small>Log stock and invoice cost</small></a>
+    <a href="{% url 'ops_issue' %}" class="inv-task"><span class="inv-task-icon" aria-hidden="true">↗</span><strong>Use material</strong><small>Remove stock for a job</small></a>
+    <a href="{% url 'ops_cut' %}" class="inv-task"><span class="inv-task-icon" aria-hidden="true">✂</span><strong>Cut board</strong><small>Save usable leftover pieces</small></a>
+    <a href="{% url 'ops_count' %}" class="inv-task"><span class="inv-task-icon" aria-hidden="true">✓</span><strong>Count stock</strong><small>Compare physical and online counts</small></a>
+  </div>
+  <details class="inv-more"><summary>More stock actions &amp; records</summary>
+  <div class="ops-actions"><a class="btn secondary" href="{% url 'ops_return' %}">Return unused material</a><a class="btn secondary" href="{% url 'ops_scrap' %}">Record damaged / wasted material</a><a class="btn secondary" href="{% url 'ops_receipts' %}">Delivery requests</a><a class="btn secondary" href="{% url 'ops_counts' %}">Count records</a><a class="btn secondary" href="{% url 'ops_moves' %}">Stock movement history</a></div></details>
+</section>
+<section class="panel inv-list">
+  <div class="panel-head"><div><p class="section-kicker">Stock list</p><h2>Find a material</h2><p>Choose <strong>Update price</strong> beside the exact material size when a supplier price changes. You can also log a delivery during the same update.</p></div></div>
+  <div class="inv-tabs" role="navigation" aria-label="Material categories">
+    <a class="{% if not category %}selected{% endif %}" href="{% url 'ops_inventory' %}">All materials</a>
+    <a class="{% if category == 'boards' %}selected{% endif %}" href="?category=boards">Full boards</a>
+    <a class="{% if category == 'offcuts' %}selected{% endif %}" href="?category=offcuts">Cut boards</a>
+    <a class="{% if category == 'rolls' %}selected{% endif %}" href="?category=rolls">Rolls</a>
+    <a class="{% if category == 'supplies' %}selected{% endif %}" href="?category=supplies">Supplies</a>
+  </div>
+  <form class="ops-filter inv-search" method="get">
+    {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
+    <label class="inv-search-field"><span>Search material</span><input name="q" placeholder="e.g. Sintra, 3mm, tarpaulin, 4.5 ft" value="{{ request.GET.q }}"></label>
+    <label class="inv-check"><input type="checkbox" name="low" value="1" {% if request.GET.low %}checked{% endif %}> Low stock</label>
+    <label class="inv-check"><input type="checkbox" name="missing" value="1" {% if request.GET.missing %}checked{% endif %}> Missing price</label>
+    <button class="btn secondary">Search</button><a class="btn" href="{% url 'ops_inventory' %}{% if category %}?category={{ category }}{% endif %}">Clear</a>
+  </form>
+  <div class="inv-caption"><span>{{ page_obj.paginator.count }} material size{{ page_obj.paginator.count|pluralize }}</span><small>Purchase price is the latest supplier price. It is separate from the cost of stock already on hand.</small></div>
+  <div class="table-wrap"><table class="ops-table inv-stock-table"><thead><tr><th>Material &amp; size</th><th>Available stock</th><th>Latest supplier price</th><th>Quotation costing</th><th>Actions</th></tr></thead><tbody>
+  {% for i in items %}
+    <tr>
+      <td data-label="Material"><strong>{{ i.material.name }}</strong><small>{{ i.label }} · {{ i.dimensions }}</small><small>{{ i.code }}{% if i.location %} · {{ i.location }}{% endif %}</small>{% if i.reusable %}<span class="inv-pill muted-pill">Reusable cut piece</span>{% endif %}</td>
+      <td data-label="Available"><strong class="inv-stock-qty {% if i.low %}ops-risk{% endif %}">{{ i.quantity|floatformat:"-4g" }} {{ i.get_unit_display }}</strong><small>Minimum: {{ i.minimum|floatformat:"-4g" }}{% if i.low %} · Low stock{% endif %}</small>{% if ops_manager %}<small>Inventory value ₱{{ i.value|number2 }}</small>{% endif %}</td>
+      <td data-label="Supplier price">{% if i.reusable %}<small>Not separately purchased</small><small>Stock value ₱{{ i.average_cost|number2 }}/piece</small>{% elif i.current_purchase %}<strong>₱{{ i.current_purchase.amount|number2 }} <small class="inv-unit">/ {{ i.purchase_unit_label }}</small></strong>
+        {% if i.current_purchase.roll_length_ft %}<small>{{ i.current_purchase.roll_length_ft|floatformat:"-4g" }} ft per full roll</small>{% endif %}
+        <small>{% if i.current_purchase.vat_inclusive %}VAT included{% else %}VAT excluded{% endif %} · {{ i.current_purchase.created_at|date:"M d, Y" }}</small>
+        {% else %}<span class="inv-pill warning-pill">Price not entered</span>{% endif %}</td>
+      <td data-label="Quotation cost">
+        {% if i.quote_price_link %}<span class="inv-pill success-pill">Connected</span><small>{% if i.current_purchase %}Cost ₱{{ i.quote_price_link.cost_item.unit_cost|floatformat:"4g" }} {{ i.quote_price_link.cost_item.get_unit_display }}{% else %}Awaiting supplier price{% endif %}</small>
+        {% elif i.reusable %}<small>Uses retained stock value</small>
+        {% else %}<span class="inv-pill muted-pill">Not connected</span>{% if ops_manager %}<small><a href="{% url 'ops_price_link' i.pk %}">Connect exact cost item</a></small>{% else %}<small>Management sets connection</small>{% endif %}{% endif %}
+      </td>
+      <td data-label="Actions"><div class="inv-row-actions">
+        {% if not i.reusable %}<a class="btn secondary inv-price-btn" href="{% url 'ops_purchase_price' i.pk %}">Update price</a>{% endif %}
+        <details class="inv-row-more"><summary>More</summary><div>
+          <a href="{% url 'ops_receipt_request' %}?item={{ i.pk }}">Receive delivery</a><a href="{% url 'ops_issue' %}?item={{ i.pk }}">Use for job</a><a href="{% url 'ops_moves' %}?item={{ i.pk }}">Stock history</a><a href="{% url 'ops_purchase_history' i.pk %}">Price history</a>
+          {% if ops_manager %}<a href="{% url 'ops_stock_edit' i.pk %}">Material settings</a>{% if not i.reusable %}<a href="{% url 'ops_price_link' i.pk %}">Quotation connection</a>{% endif %}{% endif %}
+        </div></details></div></td>
+    </tr>
+  {% empty %}<tr><td colspan="5"><div class="empty-state"><h3>No materials found</h3><p>{% if stock_count %}Clear the filters or search for another material.{% elif ops_manager %}Add your first material and size, or import your opening stock from Excel.{% else %}Ask management to set up the stock list. You can then record deliveries and purchase prices here.{% endif %}</p>{% if ops_manager and not stock_count %}<a class="btn primary" href="{% url 'ops_opening_import' %}">Import opening stock</a>{% endif %}</div></td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if page_obj.paginator.num_pages > 1 %}<nav class="inv-pagination" aria-label="Inventory pages">{% if page_obj.has_previous %}<a class="btn secondary" href="?{{ filter_query }}&page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}<span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>{% if page_obj.has_next %}<a class="btn secondary" href="?{{ filter_query }}&page={{ page_obj.next_page_number }}">Next</a>{% endif %}</nav>{% endif %}
+</section>
+{% endblock %}
