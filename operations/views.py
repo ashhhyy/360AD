@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 from openpyxl import Workbook
 
 from core.models import Quotation
-from . import forms, services
+from . import forms, services, opening
 from .access import allowed, can_operations, can_inventory, can_production, is_manager, INVENTORY, PRODUCTION
 from .models import Department, Job, JobAllocation, JobEvent, ActualExpense, Material, StockItem, StockMove, CountObservation, ReceiptRequest, ZERO
 
@@ -428,3 +428,32 @@ def export(request):
     response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     response["Content-Disposition"] = 'attachment; filename="360AD-operations.xlsx"'
     return response
+
+
+@allowed(is_manager)
+def opening_template(request):
+    wb = opening.template()
+    output=BytesIO()
+    wb.save(output)
+    response=HttpResponse(output.getvalue(),content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response["Content-Disposition"]='attachment; filename="360AD-opening-stock.xlsx"'
+    return response
+
+
+@allowed(is_manager)
+def opening_import(request):
+    form=forms.OpeningImportForm(request.POST or None, request.FILES or None)
+    preview=None
+    if request.method=="POST" and form.is_valid():
+        try:
+            rows=opening.parse(form.cleaned_data["workbook"])
+            if form.cleaned_data["action"]=="post":
+                opening.post(rows,request.user)
+                messages.success(request,f"Created {len(rows)} new SKU records with verified opening stock.")
+                return redirect("ops_inventory")
+            preview=rows
+        except ValidationError as exc:
+            form.add_error(None,exc)
+        except IntegrityError:
+            form.add_error(None,"A code or family changed during import. No rows were posted; validate again.")
+    return render(request,"operations/opening.html",{"form":form,"preview":preview})

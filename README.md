@@ -129,3 +129,5 @@ python manage.py collectstatic --noinput
 python manage.py test --noinput
 python manage.py makemigrations --check --dry-run
 ```
+
+To accelerate first-day stock setup, management can download and fill the Bulk opening stock Excel template. Validate it before posting. Imports are transactional, reject existing SKU codes, and never overwrite balances. Example rows are on a separate sheet and are not imported.

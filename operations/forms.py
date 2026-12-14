@@ -17,7 +17,21 @@ def quantity(**kwargs):
     return forms.DecimalField(max_digits=14, decimal_places=4, min_value=Decimal("0.0001"), **kwargs)
 
 
-class JobForm(forms.Form):
+class OpsFormMixin:
+    """Reuse the CRM's responsive inputs and searchable select widgets."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.style_fields()
+
+    def style_fields(self):
+        for field in self.fields.values():
+            if not isinstance(field.widget, forms.CheckboxInput):
+                current = field.widget.attrs.get("class", "")
+                if "form-control" not in current.split():
+                    field.widget.attrs["class"] = f"{current} form-control".strip()
+
+
+class JobForm(OpsFormMixin, forms.Form):
     client_name = forms.CharField(max_length=180)
     project = forms.CharField(max_length=220)
     instructions = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 3}))
@@ -60,13 +74,13 @@ class JobForm(forms.Form):
         return c
 
 
-class MaterialForm(forms.ModelForm):
+class MaterialForm(OpsFormMixin, forms.ModelForm):
     class Meta:
         model = Material
         fields = ["name", "kind", "cost_item"]
 
 
-class StockItemForm(forms.ModelForm):
+class StockItemForm(OpsFormMixin, forms.ModelForm):
     class Meta:
         model = StockItem
         fields = ["material", "code", "label", "width_in", "length_in", "unit", "location", "minimum"]
@@ -87,7 +101,7 @@ class StockItemForm(forms.ModelForm):
         return c
 
 
-class StockSettingsForm(forms.ModelForm):
+class StockSettingsForm(OpsFormMixin, forms.ModelForm):
     class Meta:
         model = StockItem
         fields = ["label", "location", "minimum", "active"]
@@ -107,7 +121,7 @@ def job_field(**kwargs):
     return forms.ModelChoiceField(queryset=Job.objects.filter(status__in=[Job.Status.OPEN, Job.Status.WORK, Job.Status.READY]), **kwargs)
 
 
-class ReceiptRequestForm(forms.Form):
+class ReceiptRequestForm(OpsFormMixin, forms.Form):
     item = stock_field(label="Stock item")
     quantity = quantity()
     reference = forms.CharField(max_length=200, help_text="Supplier / DR / invoice / opening balance reference.")
@@ -117,11 +131,11 @@ class ReceiptForm(ReceiptRequestForm):
     total_cost = amount(label="Total purchase cost for this quantity (₱)", help_text="Use the approved landed cost; exclude recoverable VAT. For opening balance, use verified historical cost.")
 
 
-class ReceiptApprovalForm(forms.Form):
+class ReceiptApprovalForm(OpsFormMixin, forms.Form):
     total_cost = ReceiptForm.base_fields["total_cost"]
 
 
-class IssueForm(forms.Form):
+class IssueForm(OpsFormMixin, forms.Form):
     item = stock_field(label="Stock item")
     quantity = quantity(label="Total physically removed")
     job = job_field(required=False, label="Job order")
@@ -139,7 +153,7 @@ class IssueForm(forms.Form):
             self.fields["job"].required = True
 
 
-class ReturnForm(forms.Form):
+class ReturnForm(OpsFormMixin, forms.Form):
     original = forms.ModelChoiceField(queryset=StockMove.objects.filter(kind=StockMove.Kind.ISSUE, job__status__in=[Job.Status.OPEN, Job.Status.WORK, Job.Status.READY]).select_related("item__material", "job"), label="Original issue")
     quantity = quantity(label="Usable quantity returned")
     note = forms.CharField(max_length=300)
@@ -149,7 +163,7 @@ class ReturnForm(forms.Form):
         self.fields["original"].label_from_instance = lambda m: f"#{m.pk} · {m.job.number} · {m.item.code} · {-m.quantity:g} {m.item.get_unit_display()} ({m.created_at:%m/%d})"
 
 
-class CutForm(forms.Form):
+class CutForm(OpsFormMixin, forms.Form):
     source = forms.ModelChoiceField(queryset=StockItem.objects.filter(active=True, material__kind=Material.Kind.BOARD).select_related("material"), label="Source board / sheet")
     quantity = forms.IntegerField(min_value=1, label="Number of source pieces", initial=1)
     job = job_field(required=False, label="Job order (blank for pre-cut stock)")
@@ -164,6 +178,7 @@ class CutForm(forms.Form):
             self.fields[f"output_{i}"] = forms.ModelChoiceField(queryset=StockItem.objects.filter(active=True, material__kind=Material.Kind.BOARD).select_related("material"),
                                                                required=False, label=f"Reusable output {i} (optional)")
             self.fields[f"pieces_{i}"] = forms.IntegerField(min_value=1, required=False, label=f"Output {i} pcs")
+        self.style_fields()
 
     def clean(self):
         c = super().clean()
@@ -176,25 +191,25 @@ class CutForm(forms.Form):
         return [(self.cleaned_data[f"output_{i}"], Decimal(self.cleaned_data[f"pieces_{i}"])) for i in range(1, 4) if self.cleaned_data.get(f"output_{i}")]
 
 
-class CountForm(forms.Form):
+class CountForm(OpsFormMixin, forms.Form):
     item = stock_field(label="Stock item")
     counted = forms.DecimalField(max_digits=14, decimal_places=4, min_value=ZERO, label="Physically counted quantity")
     note = forms.CharField(max_length=300, required=False)
 
 
-class ReviewCountForm(forms.Form):
+class ReviewCountForm(OpsFormMixin, forms.Form):
     action = forms.ChoiceField(choices=[("approve", "Approve and adjust stock"), ("dismiss", "Dismiss – no adjustment")])
     cost = amount(label="Total cost of gain only if current stock is zero (₱)", initial=0, required=False)
 
 
-class ExpenseForm(forms.Form):
+class ExpenseForm(OpsFormMixin, forms.Form):
     department = forms.ChoiceField(choices=Department.choices)
     kind = forms.ChoiceField(choices=ActualExpense.Kind.choices)
     description = forms.CharField(max_length=220, help_text="Example: 2.5 hours labor × ₱100/hour; do not re-enter stock already issued.")
     amount = amount(label="Actual cost (₱)")
 
 
-class StatusForm(forms.Form):
+class StatusForm(OpsFormMixin, forms.Form):
     status = forms.ChoiceField(choices=Job.Status.choices)
     note = forms.CharField(max_length=500, label="Progress / QC / delivery note")
     department = forms.ChoiceField(choices=[("", "General update")] + list(Department.choices), required=False)
@@ -227,14 +242,14 @@ class StatusForm(forms.Form):
         return {k: self.cleaned_data[k] for k in ["department", "work_center", "output_unit", "good_output", "rejected_output", "labor_minutes", "machine_minutes"]}
 
 
-class JobSettingsForm(forms.ModelForm):
+class JobSettingsForm(OpsFormMixin, forms.ModelForm):
     class Meta:
         model = Job
         fields = ["project", "instructions", "due_date"]
         widgets = {"due_date": forms.DateInput(attrs={"type":"date"})}
 
 
-class OperatorForm(UserCreationForm):
+class OperatorForm(OpsFormMixin, UserCreationForm):
     role = forms.ChoiceField(choices=[(INVENTORY, INVENTORY), (PRODUCTION, PRODUCTION)])
     first_name = forms.CharField(required=False, max_length=150)
     last_name = forms.CharField(required=False, max_length=150)
@@ -254,8 +269,13 @@ class OperatorForm(UserCreationForm):
         return user
 
 
-class OffcutForm(forms.Form):
+class OffcutForm(OpsFormMixin, forms.Form):
     material = forms.ModelChoiceField(queryset=Material.objects.filter(kind=Material.Kind.BOARD))
     width_in = forms.DecimalField(max_digits=9, decimal_places=3, min_value=Decimal("0.001"), label="Width (inches)")
     length_in = forms.DecimalField(max_digits=9, decimal_places=3, min_value=Decimal("0.001"), label="Length (inches)")
     location = forms.CharField(required=False, max_length=100, label="Offcut rack / location")
+
+
+class OpeningImportForm(OpsFormMixin, forms.Form):
+    workbook = forms.FileField(help_text="Use the downloaded XLSX template. Existing stock codes cannot be overwritten.")
+    action = forms.ChoiceField(choices=[("validate", "Validate only (no changes)"), ("post", "Post all opening records")], initial="validate")

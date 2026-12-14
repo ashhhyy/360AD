@@ -201,6 +201,38 @@ class OperationsTest(TestCase):
         self.roll.refresh_from_db()
         self.assertEqual(self.roll.quantity,D(154))
 
+    def test_structured_progress_log(self):
+        self.client.force_login(self.operator)
+        data={"status":"WORK","note":"Batch 1 completed","department":P,"work_center":"Eco-solvent",
+              "good_output":"25","rejected_output":"2","output_unit":"pcs","labor_minutes":"120","machine_minutes":"60"}
+        self.assertRedirects(self.client.post(reverse("ops_job_status",args=[self.job.pk]),data),reverse("ops_job_detail",args=[self.job.pk]))
+        event=self.job.events.first()
+        self.assertEqual(event.good_output,D(25))
+        self.assertEqual(event.rejected_output,D(2))
+        self.assertEqual(event.labor_minutes,120)
+        self.assertEqual(event.department,P)
+        self.assertEqual(event.machine_minutes,60)
+
+    def test_opening_import_validate_then_post(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from .opening import template, SAMPLES
+        wb=template()
+        wb["Opening stock"].append(SAMPLES[0])
+        b=BytesIO();wb.save(b)
+        url=reverse("ops_opening_import")
+        upload=lambda: SimpleUploadedFile("stock.xlsx",b.getvalue(),content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.client.force_login(self.keeper)
+        self.assertEqual(self.client.post(url,{"action":"post","workbook":upload()}).status_code,403)
+        self.client.force_login(self.manager)
+        self.assertContains(self.client.post(url,{"action":"validate","workbook":upload()}),"Validation passed")
+        self.assertFalse(StockItem.objects.filter(code=SAMPLES[0][2]).exists())
+        self.assertRedirects(self.client.post(url,{"action":"post","workbook":upload()}),reverse("ops_inventory"))
+        item=StockItem.objects.get(code=SAMPLES[0][2])
+        self.assertEqual(item.quantity,D(10))
+        self.assertEqual(item.value,D(4000))
+        self.assertContains(self.client.post(url,{"action":"post","workbook":upload()}),"Duplicate or existing SKU")
+        self.assertEqual(StockMove.objects.filter(item=item).count(),1)
+
     def test_cut_form(self):
         self.receive()
         self.client.force_login(self.keeper)
