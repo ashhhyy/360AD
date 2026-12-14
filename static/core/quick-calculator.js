@@ -5,6 +5,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("qc-form");
   const product = document.getElementById("qc-product");
   const vatInput = document.getElementById("qc-vat");
+  const cutterInput = document.getElementById("qc-cutter-plotter");
+  const cutterHelp = document.getElementById("qc-cutter-help");
   const widthInput = document.getElementById("qc-width");
   const heightInput = document.getElementById("qc-height");
   const unitInput = document.getElementById("qc-unit");
@@ -33,6 +35,12 @@ document.addEventListener("DOMContentLoaded", () => {
     section.querySelectorAll(".qc-dimension").forEach((field) => {
       field.classList.toggle("qc-hidden", !isArea);
     });
+    const supportsCutter = option && option.dataset.cutterPlotter === "1";
+    cutterInput.disabled = !supportsCutter;
+    if (!supportsCutter) cutterInput.checked = false;
+    cutterHelp.textContent = supportsCutter
+      ? "Check only when the job needs cutter plotter work."
+      : "Select a product with a configured cutter plotter cost.";
     updateAreaPreview();
   };
 
@@ -154,6 +162,7 @@ document.addEventListener("DOMContentLoaded", () => {
       unit: document.getElementById("qc-unit").value,
       quantity: value("qc-quantity", "1"),
       extra_cost: value("qc-extra-cost"),
+      include_cutter_plotter: cutterInput.checked && !cutterInput.disabled,
       other_charges: value("qc-other-charges"),
       discount: value("qc-discount"),
       selling_price_override: document.getElementById("qc-override").value.trim(),
@@ -179,7 +188,7 @@ document.addEventListener("DOMContentLoaded", () => {
       estimateItems.push({
         ...result,
         description: document.getElementById("qc-description").value.trim(),
-        detail: `${dimensions} · Qty ${value("qc-quantity", "1")} · Rate ${money(result.selling_rate)}`,
+        detail: `${dimensions} · Qty ${value("qc-quantity", "1")} · Rate ${money(result.selling_rate)}${payload.include_cutter_plotter ? " · Cutter plotter" : ""}`,
       });
       renderEstimate();
       document.getElementById("qc-description").value = "";
@@ -187,6 +196,7 @@ document.addEventListener("DOMContentLoaded", () => {
       document.getElementById("qc-height").value = "";
       document.getElementById("qc-quantity").value = "1";
       document.getElementById("qc-extra-cost").value = "0";
+      cutterInput.checked = false;
       document.getElementById("qc-other-charges").value = "0";
       document.getElementById("qc-discount").value = "0";
       document.getElementById("qc-override").value = "";

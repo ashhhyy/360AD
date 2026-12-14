@@ -67,6 +67,7 @@ class CostItem(TimeStampedModel):
     purchase_description = models.CharField(max_length=220, blank=True)
     notes = models.TextField(blank=True)
     active = models.BooleanField(default=True)
+    is_cutter_plotter = models.BooleanField(default=False, help_text="Include this recipe cost only when Cutter plotter is selected on the quotation item.")
 
     class Meta:
         ordering = ["category", "name"]
@@ -376,6 +377,7 @@ class QuotationItem(TimeStampedModel):
     cost_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     selling_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     minimum_price_snapshot = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True, editable=False)
+    include_cutter_plotter = models.BooleanField(default=False, verbose_name="Include cutter plotter cost")
 
     class Meta:
         ordering = ["id"]
@@ -464,6 +466,7 @@ class QuotationCostSnapshot(models.Model):
     computed_quantity = models.DecimalField(max_digits=14, decimal_places=4)
     total_cost = models.DecimalField(max_digits=14, decimal_places=2)
     sequence = models.PositiveIntegerField(default=10)
+    is_cutter_plotter = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["sequence", "id"]

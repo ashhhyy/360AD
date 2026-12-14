@@ -39,6 +39,7 @@ class PricingCrmTests(TestCase):
             height=Decimal("3"),
             unit=QuotationItem.Unit.FEET,
             quantity=1,
+            include_cutter_plotter=True,
             selling_rate=product.walk_in_rate,
         )
         recalculate_quotation_item(item)
@@ -383,6 +384,7 @@ class PricingCrmTests(TestCase):
                 "unit": QuotationItem.Unit.FEET,
                 "quantity": "1",
                 "extra_cost": "0",
+                "include_cutter_plotter": True,
                 "other_charges": "0",
                 "discount": "0",
                 "selling_price_override": "",
