@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% load pricing_tags %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">Production management</p><h1>Operations dashboard</h1><p>Printing · Fabrication · Other services</p></div>{% if ops_manager %}<a class="btn primary" href="{% url 'ops_job_create' %}">+ New job order</a>{% endif %}</div>
+<div class="ops-card-grid">
+<a class="ops-card" href="{% url 'ops_jobs' %}">Open jobs<strong>{{ open_count }}</strong></a>
+<a class="ops-card" href="{% url 'ops_jobs' %}">Overdue jobs<strong class="ops-risk">{{ overdue_count }}</strong></a>
+<a class="ops-card" href="{% url 'ops_jobs' %}?status=READY">QC / ready<strong>{{ ready_count }}</strong></a>
+{% if ops_inventory %}<a class="ops-card" href="{% url 'ops_inventory' %}?low=1">Low stock SKUs<strong>{{ low_count }}</strong></a><a class="ops-card" href="{% url 'ops_receipts' %}">Receipts awaiting cost<strong>{{ pending_receipts }}</strong></a><a class="ops-card" href="{% url 'ops_counts' %}">Counts awaiting review<strong>{{ pending_counts }}</strong></a>{% endif %}
+</div>
+{% if ops_inventory %}<section class="panel"><h2>Daily inventory actions</h2><div class="ops-actions"><a class="btn primary" href="{% url 'ops_issue' %}">Issue to job</a><a class="btn secondary" href="{% url 'ops_cut' %}">Cut board</a><a class="btn secondary" href="{% url 'ops_return' %}">Return</a><a class="btn secondary" href="{% url 'ops_scrap' %}">Scrap</a><a class="btn secondary" href="{% url 'ops_receipt_request' %}">Log receipt</a><a class="btn secondary" href="{% url 'ops_count' %}">Physical count</a></div></section>{% endif %}
+{% if manager %}
+<section class="panel"><p class="eyebrow">Delivered jobs · management report</p><h2>Department profitability</h2><p>Sales exclude VAT. Only jobs delivered in the selected dates are included; current open jobs are shown separately. Actual job cost is not an accounting profit-and-loss statement.</p>
+<form class="ops-controls" method="get"><label>From<input type="date" name="start" value="{{ start|date:'Y-m-d' }}"></label><label>Through<input type="date" name="end" value="{{ end|date:'Y-m-d' }}"></label><button class="btn secondary">Apply</button><a class="btn secondary" href="{% url 'ops_export' %}?start={{ start|date:'Y-m-d' }}&end={{ end|date:'Y-m-d' }}">Export Excel</a></form>
+<div class="table-wrap"><table class="ops-table"><thead><tr><th>Department</th><th>Delivered sales</th><th>Est. cost</th><th>Actual cost</th><th>Gross profit</th><th>Margin</th><th>Cost variance</th></tr></thead><tbody>
+{% for r in rows %}<tr><td><strong>{{ r.department }}</strong></td><td class="money">₱{{ r.sales|number2 }}</td><td class="money">₱{{ r.estimate|number2 }}</td><td class="money">₱{{ r.actual|number2 }}</td><td class="money {% if r.profit < 0 %}ops-risk{% else %}ops-good{% endif %}">₱{{ r.profit|number2 }}</td><td>{% if r.margin is not None %}{{ r.margin|number2 }}%{% else %}—{% endif %}</td><td class="money {% if r.variance > 0 %}ops-risk{% endif %}">₱{{ r.variance|number2 }}</td></tr>{% endfor %}
+</tbody></table></div>
+</section><section class="panel"><h2>Open work & losses</h2><p>Current open balances are not limited to the selected dates. Cancelled-job costs and stock-only scrap/cut losses are in the selected period, not duplicated in delivered job cost.</p>
+<div class="table-wrap"><table><thead><tr><th>Department</th><th>Open booked sales</th><th>Open job actual cost</th><th>Cancelled job cost</th><th>Stock-only waste cost</th></tr></thead><tbody>{% for r in rows %}<tr><td>{{ r.department }}</td><td>₱{{ r.open_sales|number2 }}</td><td>₱{{ r.wip|number2 }}</td><td>₱{{ r.cancelled|number2 }}</td><td>₱{{ r.stock_loss|number2 }}</td></tr>{% endfor %}</tbody></table></div><p>Unallocated inventory shortages for period: <strong>₱{{ stock_count_loss|number2 }}</strong></p></section>
+{% endif %}
+{% endblock %}

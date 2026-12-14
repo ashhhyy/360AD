@@ -362,11 +362,18 @@ def quotation_detail(request, pk):
 @admin_required
 def quotation_delete(request, pk):
     quotation = get_object_or_404(Quotation, pk=pk)
+    if hasattr(quotation, "production_job"):
+        messages.error(request, "A quotation linked to a production job cannot be deleted.")
+        return redirect("quotation_detail", pk=quotation.pk)
     if request.method == "POST":
         released_number = quotation.quote_number
         number_will_be_reused = quotation.number_can_be_reused
-        with transaction.atomic():
-            quotation.delete()
+        try:
+            with transaction.atomic():
+                quotation.delete()
+        except ProtectedError:
+            messages.error(request, "This quotation is linked to a production record.")
+            return redirect("quotation_detail", pk=quotation.pk)
         if number_will_be_reused:
             messages.success(request, f"Quotation deleted. {released_number} is available for reuse.")
         else:

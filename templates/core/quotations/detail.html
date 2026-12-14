@@ -4,7 +4,11 @@
   <div><p class="eyebrow">{{ quotation.get_status_display }}</p><h1>{{ quotation.quote_number }}</h1><p>{{ quotation.client }}{% if quotation.project_name %} · {{ quotation.project_name }}{% endif %}</p></div>
   <div class="heading-actions"><a class="btn secondary" href="{% url 'quotation_edit' quotation.pk %}">Edit Details / Number</a><a class="btn secondary" href="{% url 'quotation_export_excel' quotation.pk %}">Export Excel</a><a class="btn secondary" href="{% url 'quotation_additional_cost_create' quotation.pk %}">+ Project Cost</a><a class="btn primary" href="{% url 'quotation_item_create' quotation.pk %}">+ Add Item</a><a class="btn danger" href="{% url 'quotation_delete' quotation.pk %}">Delete Quotation</a></div>
 </div>
-
+{% if quotation.production_job %}
+<section class="panel"><strong>Linked job order:</strong> <a href="{% url 'ops_job_detail' quotation.production_job.pk %}">{{ quotation.production_job.number }}</a> · Sales and estimated costs were snapshotted when converted. Later quote edits do not alter this job.</section>
+{% elif quotation.status == "ACCEPTED" %}
+<section class="panel"><a class="btn primary" href="{% url 'ops_job_from_quote' quotation.pk %}">Create job order</a> <span class="muted">Allocate Printing / Fabrication / Other sales and estimated costs.</span></section>
+{% endif %}
 <section class="quote-meta panel" aria-label="Quotation information">
   <div><span>Date</span><strong>{{ quotation.quotation_date }}</strong></div><div><span>Customer Type</span><strong>{{ quotation.get_customer_type_display }}</strong></div><div><span>VAT</span><strong>{{ quotation.vat_percent|number2 }}%</strong></div><div><span>Prepared By</span><strong>{{ quotation.created_by.get_full_name|default:quotation.created_by.username }}</strong></div>
 </section>

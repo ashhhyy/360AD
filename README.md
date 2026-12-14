@@ -101,3 +101,31 @@ The starter data preserves the workbook's current selling rates, but production 
 - Each product's Cost Recipe
 
 The attached workbook contains differences between aggregate PRICING costs and itemized MATERIALS costs, so the website treats the itemized recipe as the source of truth.
+
+## Operations extension — job orders and online stock
+
+The existing quotation calculator and cost recipes are unchanged. This additive module introduces:
+
+- Accepted quote → one job order, with frozen sales before VAT and estimate allocated exactly once across Printing, Fabrication and Other Services. Walk-in work may use a manual job instead (never create both for the same sale).
+- Actual material costs from stock receipts/issues/returns/scrap/board conversions at weighted average; actual labor, machine, outsource and other expenses posted separately. Production progress logs include good/rejected output, person-minutes, machine-minutes and work center.
+- A delivered-job period report and current open-job/WIP dashboard, plus an Excel export. A delivered job is the internal sales milestone, not a tax invoice or cash collection ledger.
+- Material families with specific stock sizes, in pieces for boards or linear feet for rolls. Cut boards remove the parent and credit offcuts at proportional value in a single transaction; pickup/return and physical-count reconciliation are traceable.
+- Non-staff Inventory Keeper and Production Operator accounts created under Operations → Staff accounts. Accounts cannot access legacy pricing screens, financial reports or Django admin. Do not grant them Django staff/superuser privileges.
+
+### Initial rollout
+
+1. Back up the production Neon database before deployment. Deploy this branch in a staging environment with a separate database, then verify accepted-quote conversion, opening balances, sample issue/cut/return/count, the restricted employee logins, and Excel export.
+2. The existing Render build runs `python manage.py migrate`; the operations migration only adds new tables, not rewriting existing quotations. Do not seed demo inventory or new job sales in production.
+3. Create exact material families and variants. Use 48 × 96 inches, pcs for a typical 4 × 8 ft board; 54 inches, linear ft for a 4.5 ft roll. Actual sizes/costs must be checked. Use distinct offcut SKUs; a keeper can register a zero-qty offcut SKU while the cut transaction creates its stock.
+4. Inventory opening stock: post verified physical counts and historical landed cost using opening receipts. Do not use a receipt for quantities already entered. Review supplier receipt requests with actual cost, excluding recoverable VAT where applicable.
+5. Create one restricted account per person; share passwords privately and use the system admin for resets if needed. The keeper logs each stock movement and end-of-day count; the operator logs progress. Managers review discrepancies, allocate sales, post other actual costs and confirm final closure. Never enter a stock cost again as a non-stock expense.
+6. Close jobs only once physically delivered/QC passed and all actual costs/returns are recorded. Cancelled costs are displayed separately. Post corrections before closure; finalized jobs cannot accept additional transactions in this version.
+7. Reconcile legacy quote pricing and actual stock costing independently. Shared costs, barcode/roll-level batches, reservations, payment and statutory invoicing, purchase orders, multi-location, automated rate calculation and partial deliveries are a later phase.
+
+Run regression tests locally:
+
+```bash
+python manage.py collectstatic --noinput
+python manage.py test --noinput
+python manage.py makemigrations --check --dry-run
+```
