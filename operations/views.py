@@ -5,6 +5,8 @@ from io import BytesIO
 from django.contrib import messages
 from django.contrib.auth.models import User
 from django.contrib.auth.views import LoginView
+from django.core import signing
+from django.core.paginator import Paginator
 from django.core.exceptions import ValidationError
 from django.db import transaction, IntegrityError
 from django.db.models import F, Q, Sum
@@ -15,15 +17,17 @@ from django.views.decorators.http import require_POST
 from openpyxl import Workbook
 
 from core.models import Quotation
-from . import forms, services, opening
+from . import forms, services, opening, pricing
 from .access import allowed, can_operations, can_inventory, can_production, is_manager, INVENTORY, PRODUCTION
-from .models import Department, Job, JobAllocation, JobEvent, ActualExpense, Material, StockItem, StockMove, CountObservation, ReceiptRequest, ZERO
+from .models import Department, Job, JobAllocation, JobEvent, ActualExpense, Material, StockItem, StockMove, CountObservation, ReceiptRequest, StockPriceLink, PurchasePrice, ZERO
 
 
 class RoleLoginView(LoginView):
     def get_default_redirect_url(self):
         if not is_manager(self.request.user) and can_operations(self.request.user):
             from django.urls import reverse
+            if can_inventory(self.request.user) and not can_production(self.request.user):
+                return reverse("ops_inventory")
             return reverse("ops_home")
         return super().get_default_redirect_url()
 
@@ -211,15 +215,149 @@ def reverse_expense(request, pk):
                  "ops_job_detail", redirect_args=(row.job_id,))
 
 
+REUSABLE = Q(is_offcut=True)|Q(code__istartswith="OFF-")|Q(label__icontains="offcut")|Q(label__icontains="cut piece")
+
+
 @allowed(can_inventory)
 def inventory(request):
-    items = StockItem.objects.select_related("material").all()
+    all_items = StockItem.objects.filter(active=True)
+    items = StockItem.objects.select_related("material", "current_purchase", "quote_price_link__cost_item").filter(active=True)
     q = request.GET.get("q", "").strip()
     if q:
         items = items.filter(Q(code__icontains=q)|Q(label__icontains=q)|Q(material__name__icontains=q)|Q(location__icontains=q))
+    category = request.GET.get("category", "")
+    if category == "offcuts":
+        items = items.filter(REUSABLE)
+    elif category == "boards":
+        items = items.filter(material__kind=Material.Kind.BOARD).exclude(REUSABLE)
+    elif category == "rolls":
+        items = items.filter(material__kind=Material.Kind.ROLL)
+    elif category == "supplies":
+        items = items.filter(material__kind=Material.Kind.SUPPLY)
     if request.GET.get("low") == "1":
-        items = items.filter(active=True, quantity__lte=F("minimum"))
-    return render(request, "operations/inventory.html", {"items": items[:500]})
+        items = items.filter(quantity__lte=F("minimum"))
+    if request.GET.get("missing") == "1":
+        items = items.filter(current_purchase__isnull=True).exclude(REUSABLE)
+    page = Paginator(items, 30).get_page(request.GET.get("page"))
+    params = request.GET.copy()
+    params.pop("page",None)
+    ctx = {"items": page.object_list, "page_obj":page, "filter_query":params.urlencode(), "category":category,
+           "stock_count":all_items.count(),"low_count":all_items.filter(quantity__lte=F("minimum")).count(),
+           "missing_price_count":all_items.filter(current_purchase__isnull=True).exclude(REUSABLE).count(),
+           "pending_receipts":ReceiptRequest.objects.filter(posted_move__isnull=True).count()}
+    return render(request, "operations/inventory.html", ctx)
+
+
+def _price_item(pk):
+    return get_object_or_404(StockItem.objects.select_related("material","current_purchase"),pk=pk,active=True)
+
+
+def _price_notice(request, text, pk):
+    messages.error(request,text)
+    return redirect("ops_purchase_price",pk)
+
+
+@allowed(can_inventory)
+def purchase_price(request, pk):
+    item=_price_item(pk)
+    cost=pricing.linked_cost(item)
+    if item.reusable:
+        messages.error(request,"Reusable cut pieces keep their historical stock value; update the full supplier sheet instead.")
+        return redirect("ops_inventory")
+    if request.method=="POST" and request.POST.get("action")=="confirm":
+        try:
+            data=signing.loads(request.POST.get("token",""),salt="ops-purchase-price",max_age=900)
+            if data["item"]!=item.pk or data["actor"]!=request.user.pk:
+                raise signing.BadSignature
+            purchase=pricing.post_price(item.pk,request.user,amount=Decimal(data["amount"]),
+                roll_length_ft=Decimal(data["roll_length_ft"]) if data["roll_length_ft"] else None,
+                vat_inclusive=data["vat_inclusive"],supplier=data["supplier"],reference=data["reference"],
+                expected_purchase=data["expected_purchase"],expected_cost=data["expected_cost"],
+                expected_rate=Decimal(data["expected_rate"]) if data["expected_rate"] is not None else None,
+                received_packages=Decimal(data["received_packages"]) if data.get("received_packages") else None,
+                expected_new_rate=Decimal(data["expected_new_rate"]) if data.get("expected_new_rate") else None,expected_unit=data.get("expected_unit"))
+        except (signing.BadSignature, signing.SignatureExpired, KeyError, ValueError):
+            return _price_notice(request,"Price review expired or is invalid. Please review it again.",pk)
+        except ValidationError as exc:
+            return _price_notice(request," ".join(exc.messages),pk)
+        except IntegrityError:
+            return _price_notice(request,"A conflicting update was detected. Nothing was posted. Review the material again.",pk)
+        messages.success(request,"Current purchase price saved. " + ("New quotation material costs updated; selling rates and past quotations unchanged." if purchase.synced_cost_item_id else "No quotation cost is connected yet; ask management to connect this item.") + (" Delivery request saved for management approval." if data.get("received_packages") else ""))
+        return redirect("ops_inventory")
+    form=forms.PurchasePriceForm(request.POST or None,item=item)
+    if request.method=="POST" and form.is_valid():
+        c=form.cleaned_data
+        try:
+            review=pricing.review_price(item,amount=c["amount"],roll_length_ft=c.get("roll_length_ft"),
+                                        vat_inclusive=c["vat_basis"]=="IN",supplier=c["supplier"],reference=c["reference"])
+            delivery=pricing.receipt_details(item,c["amount"],c.get("roll_length_ft"),c.get("received_packages"))
+        except ValidationError as exc:
+            form.add_error(None,exc)
+        else:
+            cc=review["cost"]
+            payload={"item":item.pk,"actor":request.user.pk,"amount":str(c["amount"]),
+                     "roll_length_ft":str(c["roll_length_ft"]) if c.get("roll_length_ft") else None,
+                     "vat_inclusive":c["vat_basis"]=="IN","supplier":c["supplier"],"reference":c["reference"],
+                     "expected_purchase":item.current_purchase_id or 0,"expected_cost":cc.pk if cc else 0,
+                     "expected_rate":str(cc.unit_cost) if cc else None,"received_packages":str(c["received_packages"]) if c.get("received_packages") else None,
+                     "expected_new_rate":str(review["rate"]) if review["rate"] is not None else None,"expected_unit":cc.unit if cc else None}
+            token=signing.dumps(payload,salt="ops-purchase-price")
+            return render(request,"operations/price_review.html",{"item":item,"values":c,"review":review,"token":token,
+                           "large_change":(review["difference"] is not None and abs(review["difference"])>=25) or (review["quote_difference"] is not None and abs(review["quote_difference"])>=25),"delivery":delivery})
+    return render(request,"operations/purchase_price.html",{"item":item,"form":form,"cost":cost})
+
+
+@allowed(can_inventory)
+def purchase_history(request,pk):
+    item=get_object_or_404(StockItem.objects.select_related("material","current_purchase"),pk=pk)
+    history=PurchasePrice.objects.filter(item=item).select_related("actor","synced_cost_item").prefetch_related("syncs")[:200]
+    return render(request,"operations/purchase_history.html",{"item":item,"history":history,"cost":pricing.linked_cost(item)})
+
+
+@allowed(is_manager)
+def price_link(request,pk):
+    item=_price_item(pk)
+    current=pricing.linked_cost(item)
+    if item.reusable:
+        messages.error(request,"Offcuts cannot replace a full supplier material's quotation cost.")
+        return redirect("ops_inventory")
+    if request.method=="POST" and request.POST.get("action")=="confirm":
+        try:
+            data=signing.loads(request.POST.get("token",""),salt="ops-price-link",max_age=900)
+            if data["item"]!=item.pk or data["actor"]!=request.user.pk:
+                raise signing.BadSignature
+            pricing.connect(item.pk,data["cost"],request.user,expected_purchase=data["expected_purchase"],
+                       expected_cost=data["expected_cost"],expected_quote_rate=Decimal(data["expected_rate"]),
+                       expected_new_rate=Decimal(data["expected_new_rate"]) if data.get("expected_new_rate") else None,expected_unit=data.get("expected_unit"))
+        except (signing.BadSignature, signing.SignatureExpired, KeyError, ValueError):
+            messages.error(request,"Connection review expired. Review again.")
+            return redirect("ops_price_link",pk)
+        except (ValidationError,IntegrityError) as exc:
+            messages.error(request," ".join(exc.messages) if isinstance(exc,ValidationError) else "A competing connection was saved. Review again.")
+            return redirect("ops_price_link",pk)
+        messages.success(request,"Quotation cost connection saved. Future purchase-price updates will automatically update the matching cost item. Selling rates stay fixed.")
+        return redirect("ops_inventory")
+    if request.method=="POST" and request.POST.get("action")=="disconnect":
+        try:
+            pricing.disconnect(item.pk,int(request.POST.get("expected_cost","0")))
+        except (ValidationError,ValueError) as exc:
+            messages.error(request,str(exc))
+        else:
+            messages.success(request,"Connection removed. The last saved quotation material cost remains unchanged.")
+        return redirect("ops_inventory")
+    form=forms.PriceLinkForm(request.POST or None,item=item)
+    if request.method=="POST" and form.is_valid():
+        cost=form.cleaned_data["cost_item"]
+        try:
+            divisor,rate=pricing.conversion(item,item.current_purchase.amount,item.current_purchase.roll_length_ft,cost,item.current_purchase.vat_inclusive) if item.current_purchase_id else (None,None)
+        except ValidationError as exc:
+            form.add_error(None,exc)
+        else:
+            data={"item":item.pk,"actor":request.user.pk,"cost":cost.pk,"expected_purchase":item.current_purchase_id or 0,
+                  "expected_cost":current.pk if current else 0,"expected_rate":str(cost.unit_cost),"expected_new_rate":str(rate) if rate is not None else None,"expected_unit":cost.unit}
+            token=signing.dumps(data,salt="ops-price-link")
+            return render(request,"operations/price_link_review.html",{"item":item,"cost":cost,"rate":rate,"divisor":divisor,"token":token})
+    return render(request,"operations/price_link.html",{"item":item,"form":form,"current":current})
 
 
 @allowed(is_manager)
@@ -246,8 +384,9 @@ def receipt_request(request):
         c = f.cleaned_data
         services.validate_count(c["item"], c["quantity"])
         ReceiptRequest.objects.create(**c, actor=request.user)
-    return _form(request, forms.ReceiptRequestForm(request.POST or None), "Log incoming stock for approval",
-                 save, "ops_receipts", hint="Stock becomes available only after management approves its purchase cost.")
+    return _form(request, forms.ReceiptRequestForm(request.POST or None,initial={"item":request.GET.get("item")}), "Receive delivery",
+                 save, "ops_receipts", hint="Enter the actual quantity and total invoice cost. Management verifies the stock receipt. If the supplier price changed, open the material’s Update price page instead: it can also log a delivery in one step.",
+                 extra={"back_inventory":True})
 
 
 @allowed(can_inventory)
@@ -266,14 +405,14 @@ def receipt(request):
 @allowed(is_manager)
 def approve_receipt(request, pk):
     r = get_object_or_404(ReceiptRequest, pk=pk)
-    return _form(request, forms.ReceiptApprovalForm(request.POST or None), f"Approve receipt #{pk} · {r.item.code} × {r.quantity:g}",
+    return _form(request, forms.ReceiptApprovalForm(request.POST or None,initial={"total_cost":r.reported_total_cost}), f"Approve receipt #{pk} · {r.item.code} × {r.quantity:g}",
                  lambda f: services.receipt(r.item, r.quantity, f.cleaned_data["total_cost"], request.user, r.reference, request=r),
-                 "ops_receipts")
+                 "ops_receipts",hint="Verify the staff-reported total invoice or true landed cost and actual received quantity. Approval changes inventory valuation only, not quotation price history.")
 
 
 @allowed(can_inventory)
 def issue(request, scrap=False):
-    form = forms.IssueForm(request.POST or None, scrap=scrap)
+    form = forms.IssueForm(request.POST or None, scrap=scrap, initial={"item":request.GET.get("item")})
     def save(f):
         c = f.cleaned_data
         services.issue(c["item"], c["quantity"], c["job"], c["department"], request.user, c["note"],
@@ -303,7 +442,7 @@ def offcut_create(request):
                 return
             code = f"OFF-{material.pk}-{w.normalize():f}x{l.normalize():f}"
             StockItem.objects.create(material=material, code=code, label="Reusable offcut", width_in=w, length_in=l,
-                                     unit=StockItem.Unit.PIECE, location=c["location"])
+                                     unit=StockItem.Unit.PIECE, location=c["location"], is_offcut=True)
     return _form(request, forms.OffcutForm(request.POST or None), "Register reusable offcut size", save, "ops_cut",
                  hint="Create a zero-quantity offcut SKU or reuse an existing matching size. Then use Cut Board to record the physical conversion; this does not increase stock.")
 

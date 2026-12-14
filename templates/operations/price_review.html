@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% load pricing_tags %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">Step 2 of 2 · Double-check</p><h1>Review the supplier price</h1><p>{{ item.material.name }} · {{ item.dimensions }}</p></div><a class="btn secondary" href="{% url 'ops_purchase_price' item.pk %}">Edit entry</a></div>
+<section class="panel inv-review">
+  {% if large_change %}<div class="inv-review-warning"><strong>Large price change</strong><p>{% if review.difference is not None %}Equivalent stock-unit price change: {{ review.difference|floatformat:2 }}%.{% endif %} {% if review.quote_difference is not None %}Quotation material rate change: {{ review.quote_difference|floatformat:2 }}%.{% endif %} Verify the supplier amount, dimensions and roll length before confirming.</p></div>{% endif %}
+  <div class="inv-review-grid"><div class="inv-stat"><span>Previous supplier price</span>{% if review.previous %}<strong>₱{{ review.previous.amount|number2 }}</strong><small>per {{ item.purchase_unit_label }}</small>{% else %}<strong>Not recorded</strong>{% endif %}</div><div class="inv-stat inv-review-new"><span>New supplier price</span><strong>₱{{ values.amount|number2 }}</strong><small>per {{ item.purchase_unit_label }}{% if values.roll_length_ft %} · {{ values.roll_length_ft|floatformat:"-4g" }} ft full roll{% endif %}</small></div></div>
+  <div class="inv-review-details">
+    <div><span>Material / size</span><strong>{{ item.material.name }} · {{ item.dimensions }}</strong></div>
+    <div><span>VAT basis</span><strong>{% if values.vat_basis == "IN" %}Price includes VAT{% else %}Price excludes VAT{% endif %}</strong></div>
+    <div><span>Supplier</span><strong>{{ values.supplier|default:"Not specified" }}</strong></div>
+    <div><span>Reference</span><strong>{{ values.reference }}</strong></div>
+    {% if review.cost %}<div><span>Connected quotation cost</span><strong>{{ review.cost.name }}</strong></div>
+    {% if review.cost.unit == "SQFT" %}<div><span>Area per supplier {{ item.purchase_unit_label }}</span><strong>{{ review.divisor|floatformat:"-4g" }} sq.ft.</strong></div>{% endif %}
+    <div><span>Current quotation cost</span><strong>₱{{ review.cost.unit_cost|floatformat:"4g" }} {{ review.cost.get_unit_display }}</strong></div>
+    <div class="inv-result"><span>New quotation cost</span><strong>₱{{ review.rate|floatformat:"4g" }} {{ review.cost.get_unit_display }}</strong></div>
+    {% else %}<div><span>Quotation cost</span><strong>Not connected — this saves the price only.</strong></div>{% endif %}
+  </div>
+  {% if delivery %}<div class="inv-review-warning"><strong>Delivery to be recorded</strong><p>{{ values.received_packages|floatformat:"-4g" }} supplier {{ item.purchase_unit_label }} units = {{ delivery.quantity|floatformat:"-4g" }} {{ item.get_unit_display }} stocked after approval. Reported total: ₱{{ delivery.total|number2 }}. The delivery request does not increase stock until management approves its actual landed/invoice cost.</p></div>{% endif %}
+  <p class="ops-form-hint"><strong>Past quotations and selling rates stay unchanged.</strong> The stock quantity and historical inventory value are not changed by this action.</p>
+  <form method="post" class="ops-actions">{% csrf_token %}<input type="hidden" name="action" value="confirm"><input type="hidden" name="token" value="{{ token }}"><button class="btn primary" type="submit">Confirm and save price</button><a class="btn secondary" href="{% url 'ops_purchase_price' item.pk %}">Go back</a></form>
+</section>
+{% endblock %}

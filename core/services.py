@@ -2,7 +2,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import transaction
 
-from .models import Product, ProductCostComponent, QuotationCostSnapshot, QuotationItem
+from .models import CostItem, Product, ProductCostComponent, QuotationCostSnapshot, QuotationItem
 
 
 MONEY = Decimal("0.01")
@@ -103,92 +103,99 @@ def calculate_quick_item(
     }
 
 
+def capture_saved_costs(item):
+    """Capture the exact recipe and rates already saved on an existing quote line.
+
+    Extra rows were historically numbered by the order of extra cost records. Capture
+    that association BEFORE the user adds, edits, or deletes an extra.
+    A legacy minimum can be inferred only if it actually bound the saved total;
+    otherwise use zero rather than silently applying today's new minimum.
+    """
+    rows=list(item.cost_breakdown.all())
+    if not rows:
+        return None
+    base=[r for r in rows if not r.basis.startswith("Job-specific:") and r.basis!="Percentage of itemized costs"]
+    buffer=next((r.unit_cost for r in rows if r.basis=="Percentage of itemized costs"),Decimal("0"))
+    by_sequence={r.sequence:r for r in rows if r.basis.startswith("Job-specific:")}
+    extras={}
+    for idx, extra in enumerate(item.extra_costs.all(),start=1):
+        row=by_sequence.get(900+idx)
+        if row:
+            extras[extra.pk]=(extra.cost_item_id,row)
+    minimum=item.minimum_price_snapshot
+    if minimum is None:
+        raw=money(item.pricing_quantity*item.selling_rate+item.other_charges-item.discount)
+        minimum=item.selling_total if item.selling_price_override is None and item.selling_total>max(raw,Decimal("0")) else Decimal("0")
+    return {"base":base,"extras":extras,"buffer":buffer,"minimum":minimum}
+
+
+def _basis_quantity(item,basis,extra=False):
+    if basis==ProductCostComponent.Basis.AREA or basis in ("Area × quantity","Job-specific: area × quantity"):
+        return item.area_per_piece*item.quantity,"Job-specific: area × quantity" if extra else "Area × quantity"
+    if basis==ProductCostComponent.Basis.PIECE or basis in ("Quantity","Job-specific: quantity"):
+        return item.quantity,"Job-specific: quantity" if extra else "Quantity"
+    return Decimal("1"),"Job-specific: fixed usage" if extra else "Fixed per job"
+
+
 @transaction.atomic
-def recalculate_quotation_item(item):
-    item.cost_breakdown.all().delete()
-    snapshots = []
-    subtotal = Decimal("0")
+def recalculate_quotation_item(item, *, saved=None, minimum_override=None):
+    """New item: today's master rates. Existing item: opt into preserved snapshot rates.
 
-    for component in item.product.cost_components.select_related("cost_item").all():
-        if component.basis == ProductCostComponent.Basis.AREA:
-            computed_quantity = item.area_per_piece * item.quantity
-            basis_label = "Area × quantity"
-        elif component.basis == ProductCostComponent.Basis.PIECE:
-            computed_quantity = item.quantity
-            basis_label = "Quantity"
-        else:
-            computed_quantity = Decimal("1")
-            basis_label = "Fixed per job"
+    Purchase price changes never call this function. Existing-quote edits pass saved
+    costs unless the admin deliberately changes the product or requests current costs.
+    """
+    snapshots=[]
+    subtotal=Decimal("0")
+    components=list(item.product.cost_components.all()) if saved is None else []
+    extras=list(item.extra_costs.all())
+    # Read all needed current material rates in one query, avoiding mixed values
+    # for the same material in product recipe and job-specific extras.
+    cost_ids={c.cost_item_id for c in components}|{e.cost_item_id for e in extras}
+    costs=CostItem.objects.in_bulk(cost_ids)
+    def make_row(name,category,basis,unit_label,unit_cost,usage,computed,sequence):
+        nonlocal subtotal
+        total=money(unit_cost*usage*computed)
+        subtotal+=total
+        snapshots.append(QuotationCostSnapshot(quotation_item=item,name=name,category=category,basis=basis,
+                unit_label=unit_label,unit_cost=unit_cost,usage_quantity=usage,computed_quantity=computed,total_cost=total,sequence=sequence))
 
-        line_total = money(component.cost_item.unit_cost * component.usage_quantity * computed_quantity)
-        subtotal += line_total
-        snapshots.append(
-            QuotationCostSnapshot(
-                quotation_item=item,
-                name=component.cost_item.name,
-                category=component.cost_item.get_category_display(),
-                basis=basis_label,
-                unit_label=component.cost_item.consumption_unit,
-                unit_cost=component.cost_item.unit_cost,
-                usage_quantity=component.usage_quantity,
-                computed_quantity=computed_quantity,
-                total_cost=line_total,
-                sequence=component.sequence,
-            )
-        )
-
-    for index, extra in enumerate(item.extra_costs.select_related("cost_item").all(), start=1):
-        if extra.basis == ProductCostComponent.Basis.AREA:
-            computed_quantity = item.area_per_piece * item.quantity
-            basis_label = "Job-specific: area × quantity"
-        elif extra.basis == ProductCostComponent.Basis.PIECE:
-            computed_quantity = item.quantity
-            basis_label = "Job-specific: quantity"
-        else:
-            computed_quantity = Decimal("1")
-            basis_label = "Job-specific: fixed usage"
-        line_total = money(extra.cost_item.unit_cost * extra.usage_quantity * computed_quantity)
-        subtotal += line_total
-        snapshots.append(
-            QuotationCostSnapshot(
-                quotation_item=item,
-                name=extra.cost_item.name,
-                category=extra.cost_item.get_category_display(),
-                basis=basis_label,
-                unit_label=extra.cost_item.consumption_unit,
-                unit_cost=extra.cost_item.unit_cost,
-                usage_quantity=extra.usage_quantity,
-                computed_quantity=computed_quantity,
-                total_cost=line_total,
-                sequence=900 + index,
-            )
-        )
-
-    buffer_amount = money(subtotal * item.product.buffer_percent / Decimal("100"))
-    if buffer_amount:
-        snapshots.append(
-            QuotationCostSnapshot(
-                quotation_item=item,
-                name=f"Production buffer ({item.product.buffer_percent}%)",
-                category="Buffer / Overhead",
-                basis="Percentage of itemized costs",
-                unit_label="cost only",
-                unit_cost=item.product.buffer_percent,
-                usage_quantity=Decimal("1"),
-                computed_quantity=subtotal,
-                total_cost=buffer_amount,
-                sequence=999,
-            )
-        )
-
-    QuotationCostSnapshot.objects.bulk_create(snapshots)
-    total_cost = money(subtotal + buffer_amount)
-    if item.selling_price_override is not None:
-        selling_total = max(money(item.selling_price_override), Decimal("0.00"))
+    if saved is not None:
+        for row in saved["base"]:
+            computed,basis=_basis_quantity(item,row.basis)
+            make_row(row.name,row.category,basis,row.unit_label,row.unit_cost,row.usage_quantity,computed,row.sequence)
     else:
-        calculated_selling = money(item.pricing_quantity * item.selling_rate + item.other_charges - item.discount)
-        selling_total = max(money(item.product.minimum_price), calculated_selling, Decimal("0.00"))
-    type(item).objects.filter(pk=item.pk).update(cost_total=total_cost, selling_total=selling_total)
-    item.cost_total = total_cost
-    item.selling_total = selling_total
+        for component in components:
+            cost=costs[component.cost_item_id]
+            computed,basis=_basis_quantity(item,component.basis)
+            make_row(cost.name,cost.get_category_display(),basis,cost.consumption_unit,cost.unit_cost,component.usage_quantity,computed,component.sequence)
+    for index,extra in enumerate(extras,start=1):
+        cost=costs[extra.cost_item_id]
+        computed,basis=_basis_quantity(item,extra.basis,extra=True)
+        old=saved["extras"].get(extra.pk) if saved is not None else None
+        if old and old[0]==extra.cost_item_id:
+            row=old[1]
+            make_row(row.name,row.category,basis,row.unit_label,row.unit_cost,extra.usage_quantity,computed,900+index)
+        else:
+            make_row(cost.name,cost.get_category_display(),basis,cost.consumption_unit,cost.unit_cost,extra.usage_quantity,computed,900+index)
+
+    buffer_percent=saved["buffer"] if saved is not None else item.product.buffer_percent
+    minimum=minimum_override if minimum_override is not None else (saved["minimum"] if saved is not None else item.product.minimum_price)
+    buffer_amount=money(subtotal*buffer_percent/Decimal("100"))
+    if buffer_amount:
+        snapshots.append(QuotationCostSnapshot(quotation_item=item,name=f"Production buffer ({buffer_percent}%)",
+                category="Buffer / Overhead",basis="Percentage of itemized costs",unit_label="cost only",unit_cost=buffer_percent,
+                usage_quantity=Decimal("1"),computed_quantity=subtotal,total_cost=buffer_amount,sequence=999))
+    total_cost=money(subtotal+buffer_amount)
+    if item.selling_price_override is not None:
+        selling_total=max(money(item.selling_price_override),Decimal("0.00"))
+    else:
+        calculated_selling=money(item.pricing_quantity*item.selling_rate+item.other_charges-item.discount)
+        selling_total=max(money(minimum),calculated_selling,Decimal("0.00"))
+
+    item.cost_breakdown.all().delete()
+    QuotationCostSnapshot.objects.bulk_create(snapshots)
+    type(item).objects.filter(pk=item.pk).update(cost_total=total_cost,selling_total=selling_total,minimum_price_snapshot=minimum)
+    item.cost_total=total_cost
+    item.selling_total=selling_total
+    item.minimum_price_snapshot=minimum
     return item

@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% load pricing_tags l10n %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">360 A.D. · Operations</p><h1>{{ title }}</h1></div><a class="btn secondary" href="{% url 'ops_home' %}">Operations home</a></div>
+<div class="page-heading"><div><p class="eyebrow">360 A.D. · Operations</p><h1>{{ title }}</h1></div>{% if back_inventory %}<a class="btn secondary" href="{% url 'ops_inventory' %}">Back to inventory</a>{% else %}<a class="btn secondary" href="{% url 'ops_home' %}">Operations home</a>{% endif %}</div>
 {% if quote %}
 <section class="panel"><h2>{{ quote.quote_number }}</h2><p>Allocate totals exactly: <strong>₱{{ quote.subtotal|number2 }} sales ex-VAT</strong> · <strong>₱{{ quote.total_cost|number2 }} estimated cost</strong></p>
 <p>Assign each whole line to a department, then calculate the allocation. For mixed lines, manually split the calculated totals below.</p>

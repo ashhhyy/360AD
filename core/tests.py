@@ -249,7 +249,7 @@ class PricingCrmTests(TestCase):
         self.assertEqual(quote.subtotal, Decimal("112.50"))
         self.assertEqual(quote.gross_profit, Decimal("-50.77"))
 
-    def test_dashboard_combines_material_consumption_for_project(self):
+    def test_quote_detail_combines_material_consumption_for_project(self):
         quote, _ = self.create_tarpaulin_quote()
         product = Product.objects.get(name="Tarpaulin")
         second_item = QuotationItem.objects.create(
@@ -263,8 +263,8 @@ class PricingCrmTests(TestCase):
         )
         recalculate_quotation_item(second_item)
         self.client.login(username="admin", password="test-password")
-        response = self.client.get(reverse("dashboard"), {"quotation": quote.pk})
-        self.assertContains(response, "Project Cost Consumption")
+        response = self.client.get(reverse("quotation_detail", args=[quote.pk]))
+        self.assertContains(response, "Project Cost Consumption Summary")
         self.assertContains(response, "Banner 10oz Tarpaulin")
         self.assertContains(response, "13.50")
 

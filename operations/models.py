@@ -136,6 +136,8 @@ class StockItem(models.Model):
     quantity = models.DecimalField(max_digits=14, decimal_places=4, default=0, editable=False)
     value = models.DecimalField(max_digits=18, decimal_places=4, default=0, editable=False)
     active = models.BooleanField(default=True)
+    current_purchase = models.ForeignKey("PurchasePrice", null=True, blank=True, on_delete=models.PROTECT, related_name="+", editable=False)
+    is_offcut = models.BooleanField(default=False, help_text="Reusable cut stock, not a supplier purchase size.")
 
     class Meta:
         ordering = ["material__name", "code"]
@@ -147,6 +149,20 @@ class StockItem(models.Model):
     @property
     def average_cost(self):
         return self.value / self.quantity if self.quantity else ZERO
+
+    @property
+    def purchase_unit_label(self):
+        if self.material.kind == Material.Kind.BOARD:
+            return "sheet"
+        if self.material.kind == Material.Kind.ROLL:
+            return "roll"
+        return {self.Unit.PIECE:"piece", self.Unit.FEET:"linear ft", self.Unit.LITER:"liter",
+                self.Unit.KG:"kg", self.Unit.METER:"meter"}.get(self.unit, "unit")
+
+    @property
+    def reusable(self):
+        # Older inventory entries predate the explicit offcut marker.
+        return self.is_offcut or self.code.upper().startswith("OFF-") or "offcut" in self.label.lower() or "cut piece" in self.label.lower()
 
     @property
     def dimensions(self):
@@ -225,6 +241,55 @@ class ReceiptRequest(models.Model):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="ops_receipts")
     created_at = models.DateTimeField(auto_now_add=True)
     posted_move = models.OneToOneField(StockMove, null=True, blank=True, on_delete=models.PROTECT)
+    reported_total_cost = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True, validators=NONNEG)
+
+    class Meta:
+        ordering = ["-id"]
+
+
+class PurchasePrice(models.Model):
+    """A supplier price observation. It never changes historical stock values."""
+    item = models.ForeignKey(StockItem, on_delete=models.PROTECT, related_name="purchase_prices")
+    amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    roll_length_ft = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True, validators=POS)
+    vat_inclusive = models.BooleanField(default=True)
+    supplier = models.CharField(max_length=160, blank=True)
+    reference = models.CharField(max_length=200)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="ops_purchase_prices")
+    created_at = models.DateTimeField(auto_now_add=True)
+    # Audit of the material master rate applied at the time of this update.
+    synced_cost_item = models.ForeignKey("core.CostItem", null=True, blank=True, on_delete=models.PROTECT)
+    previous_quote_rate = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    new_quote_rate = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name="ops_purchase_price_positive"),
+            models.CheckConstraint(condition=models.Q(roll_length_ft__isnull=True)|models.Q(roll_length_ft__gt=0), name="ops_purchase_roll_length_positive"),
+        ]
+
+
+class StockPriceLink(models.Model):
+    """One verified purchasable SKU is the price source of one quotation cost item."""
+    item = models.OneToOneField(StockItem, on_delete=models.PROTECT, related_name="quote_price_link")
+    cost_item = models.OneToOneField("core.CostItem", on_delete=models.PROTECT, related_name="inventory_price_link")
+    connected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    connected_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+
+
+class QuoteCostSync(models.Model):
+    """An immutable audit entry for synchronizing an inventory price into costing."""
+    purchase = models.ForeignKey(PurchasePrice, on_delete=models.PROTECT, related_name="syncs")
+    cost_item = models.ForeignKey("core.CostItem", on_delete=models.PROTECT, related_name="inventory_syncs")
+    old_rate = models.DecimalField(max_digits=14, decimal_places=4)
+    new_rate = models.DecimalField(max_digits=14, decimal_places=4)
+    rate_unit = models.CharField(max_length=10)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-id"]

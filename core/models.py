@@ -375,6 +375,7 @@ class QuotationItem(TimeStampedModel):
     discount = models.DecimalField(max_digits=14, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     cost_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     selling_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    minimum_price_snapshot = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True, editable=False)
 
     class Meta:
         ordering = ["id"]

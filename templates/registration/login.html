@@ -1,11 +1,11 @@
 {% extends "base.html" %}{% load static %}
-{% block title %}Admin Login | 360 A.D{% endblock %}
+{% block title %}Sign in | 360 A.D{% endblock %}
 {% block content %}
 <section class="login-card">
   <img class="login-brand-logo" src="{% static 'core/360ad-logo.png' %}" alt="360 A.D — Ability to Disrupt">
-  <p class="eyebrow">ADMIN-ONLY MVP</p>
-  <h1>Pricing & Quotation CRM</h1>
-  <p class="muted">Sign in with an authorized administrator account.</p>
+  <p class="eyebrow">STAFF WORKSPACE</p>
+  <h1>360 A.D. Workspace</h1>
+  <p class="muted">Sign in with your authorized staff or administrator account.</p>
   {% if form.errors %}<div class="alert error">Incorrect username or password.</div>{% endif %}
   <form method="post" class="stack-form">
     {% csrf_token %}
