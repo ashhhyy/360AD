@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% load pricing_tags %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">Initial stock setup · Management only</p><h1>Bulk opening stock</h1><p>Create new stock SKUs and verified opening balances in one workbook.</p></div><a class="btn secondary" href="{% url 'ops_inventory' %}">Back to inventory</a></div>
+<section class="panel form-panel"><p class="ops-form-hint">Download the template. Fill the Opening stock sheet with real counted quantities and actual opening total cost. Example only is illustrative. Validate first, then upload the same workbook to post. Existing SKUs cannot be changed or posted twice.</p>
+<div class="ops-actions"><a class="btn secondary" href="{% url 'ops_opening_template' %}">Download Excel template</a></div>
+<form method="post" enctype="multipart/form-data" class="grid-form">{% csrf_token %}{% if form.non_field_errors %}<div class="alert error full-row">{{ form.non_field_errors }}</div>{% endif %}
+{% for field in form %}<div class="field full-row"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>{% endfor %}
+<div class="form-actions full-row"><button class="btn primary" type="submit">Validate / post workbook</button></div></form></section>
+{% if preview %}<section class="panel"><h2>Validation passed · {{ preview|length }} new SKUs</h2><p>No records were posted. Re-upload the same file and select Post all opening records if these are correct.</p><div class="table-wrap"><table><thead><tr><th>Material</th><th>Code</th><th>Qty</th><th>Unit</th><th>Opening value</th></tr></thead><tbody>{% for r in preview %}<tr><td>{{ r.name }}</td><td>{{ r.code }}</td><td>{{ r.quantity|floatformat:"-4g" }}</td><td>{{ r.unit }}</td><td>₱{{ r.total|number2 }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+{% endblock %}

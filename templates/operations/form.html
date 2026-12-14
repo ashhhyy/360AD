@@ -1,0 +1,48 @@
+{% extends "base.html" %}{% load pricing_tags l10n %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">360 A.D. · Operations</p><h1>{{ title }}</h1></div><a class="btn secondary" href="{% url 'ops_home' %}">Operations home</a></div>
+{% if quote %}
+<section class="panel"><h2>{{ quote.quote_number }}</h2><p>Allocate totals exactly: <strong>₱{{ quote.subtotal|number2 }} sales ex-VAT</strong> · <strong>₱{{ quote.total_cost|number2 }} estimated cost</strong></p>
+<p>Assign each whole line to a department, then calculate the allocation. For mixed lines, manually split the calculated totals below.</p>
+<div class="ops-actions"><button class="btn secondary" type="button" data-assign-all="print">All Printing</button><button class="btn secondary" type="button" data-assign-all="fab">All Fabrication</button><button class="btn secondary" type="button" data-assign-all="other">All Other</button></div>
+<div class="table-wrap"><table><thead><tr><th>Quoted item</th><th>Sales</th><th>Estimated cost</th><th>Department</th></tr></thead><tbody>{% for i in quote.items.all %}<tr><td>{{ i.product }}{% if i.description %} — {{ i.description }}{% endif %}</td><td>₱{{ i.selling_total|number2 }}</td><td>₱{{ i.cost_total|number2 }}</td><td><select class="ops-alloc-line" data-sale="{{ i.selling_total|unlocalize }}" data-estimate="{{ i.cost_total|unlocalize }}" aria-label="Department for item {{ forloop.counter }}"><option value="">Choose</option><option value="print">Printing</option><option value="fab">Fabrication</option><option value="other">Other</option></select></td></tr>{% endfor %}{% for i in quote.additional_costs.all %}<tr><td>{{ i.name }} (project cost)</td><td>—</td><td>₱{{ i.amount|number2 }}</td><td><select class="ops-alloc-line" data-sale="0" data-estimate="{{ i.amount|unlocalize }}" aria-label="Department for extra cost {{ forloop.counter }}"><option value="">Choose</option><option value="print">Printing</option><option value="fab">Fabrication</option><option value="other">Other</option></select></td></tr>{% endfor %}</tbody></table></div>
+<div class="ops-actions"><button class="btn primary" type="button" id="ops-calculate-allocation">Calculate department totals</button><span id="ops-allocation-notice" aria-live="polite"></span></div></section>
+{% endif %}
+<section class="panel form-panel">
+{% if hint %}<p class="ops-form-hint">{{ hint }}</p>{% endif %}
+{% if cut_page %}<div class="ops-actions"><a class="btn secondary" href="{% url 'ops_offcut_create' %}">+ Register new reusable offcut size</a></div>{% endif %}
+<form method="post" class="grid-form">{% csrf_token %}
+{% if form.non_field_errors %}<div class="alert error full-row">{{ form.non_field_errors }}</div>{% endif %}
+{% for field in form %}
+<div class="field {% if field.name == 'instructions' or field.name == 'note' or field.name == 'description' %}full-row{% endif %}">
+{% if field.field.widget.input_type == 'checkbox' %}<label class="checkbox-row">{{ field }} <span>{{ field.label }}</span></label>{% else %}<label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% endif %}
+{% if field.help_text %}<small>{{ field.help_text|safe }}</small>{% endif %}
+{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}
+</div>{% endfor %}
+<div class="form-actions full-row"><button class="btn primary" type="submit">Save record</button><button class="btn secondary" type="button" onclick="history.back()">Cancel</button></div>
+</form></section>
+{% endblock %}
+{% block extra_js %}{% if quote %}<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const selects = [...document.querySelectorAll(".ops-alloc-line")];
+  const notice = document.getElementById("ops-allocation-notice");
+  function calculate() {
+    const result = {print:[0,0], fab:[0,0], other:[0,0]};
+    if (selects.some(s=>!s.value)) { notice.textContent = "Select the department for every line first."; return; }
+    for (const s of selects) {
+      result[s.value][0] += Math.round(Number(s.dataset.sale)*100);
+      result[s.value][1] += Math.round(Number(s.dataset.estimate)*100);
+    }
+    for (const [key, values] of Object.entries(result)) {
+      document.querySelector(`[name="${key}_sales"]`).value=(values[0]/100).toFixed(2);
+      document.querySelector(`[name="${key}_estimate"]`).value=(values[1]/100).toFixed(2);
+    }
+    notice.textContent="Department totals filled. Review and adjust mixed lines if needed.";
+  }
+  document.querySelectorAll("[data-assign-all]").forEach(btn=>btn.addEventListener("click",()=>{
+    selects.forEach(s=>{s.value=btn.dataset.assignAll; s.dispatchEvent(new Event("change",{bubbles:true}));});
+    calculate();
+  }));
+  document.getElementById("ops-calculate-allocation").addEventListener("click",calculate);
+});
+</script>{% endif %}{% endblock %}
