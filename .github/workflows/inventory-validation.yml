@@ -17,6 +17,7 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Run Django checks and regression tests
         run: |
+          python manage.py collectstatic --noinput
           python manage.py check
           python manage.py test operations.test_inventory_counts --verbosity 2
           python manage.py test --verbosity 1
