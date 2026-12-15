@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% load pricing_tags %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">Inventory accuracy · Management</p><h1>Upload stock counts</h1><p>Update the physical balance of multiple items from one Excel workbook.</p></div>
+  <a class="btn secondary" href="{% url 'ops_inventory' %}">Back to inventory</a>
+</div>
+<section class="panel form-panel">
+  <p class="ops-form-hint">Download the current stock list, fill the actual <strong>On hand</strong> count, and upload. Blank counts are skipped; a confirmed zero means out of stock. Roll, cable and pack counts require a verified conversion into the stock unit. Use the existing SKU code for each item; new codes create new stock sizes only after confirmation.</p>
+  <p class="ops-form-hint"><strong>Important:</strong> This is an absolute physical count, not a delivery. Post it immediately after counting and before further stock movements. A new positive stock balance requires verified total cost. Count adjustments do not modify selling rates, historical quotations, or supplier prices.</p>
+  <div class="ops-actions"><a class="btn secondary" href="{% url 'ops_count_template' %}">Download count workbook</a></div>
+  <form method="post" enctype="multipart/form-data" class="grid-form">{% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="field full-row"><label for="{{ form.workbook.id_for_label }}">{{ form.workbook.label }}</label>{{ form.workbook }}{{ form.workbook.errors }}</div>
+    <div class="form-actions full-row"><button class="btn primary" type="submit" name="action" value="validate">Validate workbook</button></div>
+  </form>
+</section>
+{% if ready or skipped %}
+<section class="panel">
+  <h2>Count preview</h2>
+  <p><strong>{{ ready|length }}</strong> ready. <strong>{{ skipped|length }}</strong> skipped. No stock has been changed yet.</p>
+  {% if ready %}
+    <div class="table-wrap"><table><thead><tr><th>SKU and item</th><th>System</th><th>Physical count</th><th>Difference</th><th>Action</th></tr></thead><tbody>
+      {% for r in ready %}<tr><td><strong>{{ r.code }}</strong><br>{{ r.name }} · {{ r.label }}</td><td>{{ r.current|floatformat:"-4g" }} {{ r.unit }}</td><td>{{ r.counted|floatformat:"-4g" }} {{ r.unit }}</td><td>{{ r.difference|floatformat:"-4g" }}</td><td>{{ r.action }}{% if r.uses_added_cost %}<br><small>Verified added value: ₱{{ r.cost|number2 }}</small>{% elif r.uses_average %}<br><small>Existing average cost</small>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+  {% endif %}
+  {% if skipped %}
+    <h3>Skipped rows (unchanged)</h3>
+    <div class="table-wrap"><table><thead><tr><th>Workbook row</th><th>Item / SKU</th><th>What to verify</th></tr></thead><tbody>
+      {% for r in skipped %}<tr><td>{{ r.src }}</td><td>{{ r.name }} · {{ r.code }}</td><td>{{ r.reason }}</td></tr>{% endfor %}
+    </tbody></table></div>
+  {% endif %}
+  {% if token %}
+    <form method="post" class="ops-actions">{% csrf_token %}<input type="hidden" name="token" value="{{ token }}"><button class="btn primary" type="submit" name="action" value="confirm">Confirm and post {{ ready|length }} ready rows</button></form>
+  {% else %}<p>Complete the missing information and upload again.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}
