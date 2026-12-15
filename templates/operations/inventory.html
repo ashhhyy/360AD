@@ -18,6 +18,7 @@
     <a href="{% url 'ops_cut' %}" class="inv-task"><span class="inv-task-icon" aria-hidden="true">✂</span><strong>Cut board</strong><small>Save usable leftover pieces</small></a>
     <a href="{% url 'ops_count' %}" class="inv-task"><span class="inv-task-icon" aria-hidden="true">✓</span><strong>Count stock</strong><small>Compare physical and online counts</small></a>
   </div>
+  <div class="ops-actions" style="margin-top: 12px"><a class="btn secondary" href="{% url 'ops_count_template' %}">Download count workbook</a>{% if ops_manager %}<a class="btn primary" href="{% url 'ops_count_upload' %}">Upload stock counts (Excel)</a>{% endif %}</div>
   <details class="inv-more"><summary>More stock actions &amp; records</summary>
   <div class="ops-actions"><a class="btn secondary" href="{% url 'ops_return' %}">Return unused material</a><a class="btn secondary" href="{% url 'ops_scrap' %}">Record damaged / wasted material</a><a class="btn secondary" href="{% url 'ops_receipts' %}">Delivery requests</a><a class="btn secondary" href="{% url 'ops_counts' %}">Count records</a><a class="btn secondary" href="{% url 'ops_moves' %}">Stock movement history</a></div></details>
 </section>

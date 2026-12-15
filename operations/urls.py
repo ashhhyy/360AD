@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import views, count_upload_views
 
 urlpatterns = [
     path("", views.home, name="ops_home"),
@@ -12,6 +12,8 @@ urlpatterns = [
     path("jobs/<int:pk>/expense/", views.expense, name="ops_expense"),
     path("expenses/<int:pk>/reverse/", views.reverse_expense, name="ops_reverse_expense"),
     path("inventory/", views.inventory, name="ops_inventory"),
+    path("inventory/count-template.xlsx", count_upload_views.count_template, name="ops_count_template"),
+    path("inventory/count-upload/", count_upload_views.count_upload, name="ops_count_upload"),
     path("inventory/opening-template.xlsx", views.opening_template, name="ops_opening_template"),
     path("inventory/opening-import/", views.opening_import, name="ops_opening_import"),
     path("inventory/material/new/", views.material_create, name="ops_material_create"),
